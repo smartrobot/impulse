@@ -31,15 +31,12 @@ export function notifyMeasurementLoaded(frame: HTMLIFrameElement | null, meta: A
   if (!target) return;
   const origin = frameTargetOrigin(frame);
   target.postMessage({ __impulse_event: "measurement-loaded", payload: meta }, origin);
-  target.postMessage({ __avrcal_event: "measurement-loaded", payload: meta }, origin);
 }
 
 interface ImpulseRequest {
-  __impulse_req?: true;
-  __avrcal_req?: true;
+  __impulse_req: true;
   id: number;
-  namespace?: string;
-  kind?: string;
+  namespace: string;
   op: string;
   payload?: Record<string, unknown>;
 }
@@ -63,19 +60,16 @@ export function attachAppBridge(
     const frame = getFrame();
     if (!frame || event.source !== frame.contentWindow) return;
     const msg = event.data as Partial<ImpulseRequest> | null;
-    const isImpulse = msg?.__impulse_req === true;
-    const isLegacy = msg?.__avrcal_req === true;
-    if (!msg || (!isImpulse && !isLegacy) || typeof msg.id !== "number") return;
+    if (!msg || msg.__impulse_req !== true || typeof msg.id !== "number") return;
 
-    const replyKey = isImpulse ? "__impulse_reply" : "__avrcal_reply";
     const targetOrigin = frameTargetOrigin(frame);
     const reply = (ok: boolean, valueOrError: unknown) => {
       const target = frame.contentWindow;
       if (!target) return;
       target.postMessage(
         ok
-          ? { [replyKey]: true, id: msg.id, ok: true, value: valueOrError }
-          : { [replyKey]: true, id: msg.id, ok: false, error: errorText(valueOrError) },
+          ? { __impulse_reply: true, id: msg.id, ok: true, value: valueOrError }
+          : { __impulse_reply: true, id: msg.id, ok: false, error: errorText(valueOrError) },
         targetOrigin,
       );
     };
@@ -86,7 +80,7 @@ export function attachAppBridge(
       return;
     }
 
-    const namespace = msg.namespace ?? msg.kind ?? "";
+    const namespace = msg.namespace ?? "";
 
     // In-app interactive permission prompt (`impulse.requestPermission("measurements")`)
     if (namespace === "permissions" && msg.op === "request") {

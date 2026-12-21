@@ -550,8 +550,6 @@ export const api = {
     invoke<AppEntry>("set_app_permissions", { id, permissions }),
   appBridgeCall: (appId: string, namespace: string, op: string, payload: Record<string, unknown> = {}) =>
     invoke<unknown>("app_bridge_call", { appId, namespace, op, payload }),
-  dspCall: (op: string, payload: Record<string, unknown> = {}) =>
-    invoke<unknown>("dsp_call", { op, payload }),
   openAppWindow: (id: string) => invoke<void>("open_app_window", { id }),
   inspectAvrUploadStatus: (
     host: string,

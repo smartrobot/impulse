@@ -83,7 +83,7 @@
         measurements("load", {
           id: id,
           prefix: opts?.prefix ?? "",
-          set_active: opts?.setActive ?? opts?.set_active ?? true,
+          set_active: opts?.set_active ?? true,
         }),
       save: (payload) => measurements("save", payload ?? {}),
       updateMeta: (id, patch) => measurements("update_meta", { id: id, ...(patch ?? {}) }),
@@ -91,9 +91,6 @@
       review: (id) => measurements("review", { id: id ?? null }),
       fromSession: () => measurements("from_session", {}),
       loadSet: (path) => measurements("load_set", { path: path }),
-    },
-    measurement: {
-      current: () => measurements("current", {}),
     },
     calibrations: {
       list: () => callHost("calibrations", "list", {}),
@@ -109,9 +106,9 @@
       avrUploadStatus: (host, opts) =>
         hardware("avr_upload_status", {
           host: host,
-          audyssey_port: opts?.audysseyPort ?? opts?.audyssey_port ?? null,
-          dirac_port: opts?.diracPort ?? opts?.dirac_port ?? null,
-          dirac_rest_port: opts?.diracRestPort ?? opts?.dirac_rest_port ?? null,
+          audyssey_port: opts?.audyssey_port ?? null,
+          dirac_port: opts?.dirac_port ?? null,
+          dirac_rest_port: opts?.dirac_rest_port ?? null,
         }),
       denon: {
         volume: (host) => hardware("denon.volume", { host: host }),
@@ -182,6 +179,4 @@
   };
 
   global.impulse = sdk;
-  // Backwards-compatible alias while apps migrate from avrcal -> impulse.
-  global.avrcal = sdk;
 })(typeof window !== "undefined" ? window : globalThis);

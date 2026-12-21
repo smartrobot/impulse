@@ -365,7 +365,7 @@ export type ReadTextReply = { path: string, content: string, };
 export type WriteFileReply = { path: string, bytes: number, };
 export type ReadBytesReply = { path: string, base64: string, bytes: number, };
 export type ListMeasurementsFilter = { role?: MeasurementRole, tag?: string, };
-export type LoadMeasurementOptions = { prefix?: string, setActive?: boolean, set_active?: boolean, };
+export type LoadMeasurementOptions = { prefix?: string, set_active?: boolean, };
 export type LibraryMeasurementEntry = { id: string, dir: string, label: string, created: string, modified_unix: number, role: MeasurementRole, notes?: string | null, tags: Array<string>, eq_state?: EqState | null, validates?: string | null, receiver: Receiver, mic: Mic, sample_rate: number, channels: Array<string>, positions: Array<number>, response_count: number, has_raw_captures: boolean, extra: JsonValue, };
 export type MeasurementMetaPatch = { label?: string, role?: MeasurementRole, notes?: string | null, tags?: Array<string>, eq_state?: EqState | null, validates?: string | null, extra?: JsonValue, };
 export type SaveMeasurementResponseInput = { position?: number, channel: string, reference_index?: number, 
@@ -384,7 +384,7 @@ export type SaveCalibrationOptions = { stage?: boolean, id?: string, title?: str
 export type CalibrationGetReply = { entry: LibraryCalibrationEntry, payload: JsonValue, };
 export type DeletedReply = { deleted: boolean, };
 export type StageUploadReply = { staged: boolean, path: string, target: string, title: string, channels: number, };
-export type AvrUploadStatusOptions = { audysseyPort?: number, audyssey_port?: number, diracPort?: number, dirac_port?: number, diracRestPort?: number, dirac_rest_port?: number, };
+export type AvrUploadStatusOptions = { audyssey_port?: number, dirac_port?: number, dirac_rest_port?: number, };
 export type DenonVolumeReply = { mv: string, db: number, };
 export type DebugReply = { debug: string, };
 
@@ -558,10 +558,6 @@ export interface ImpulseSDK {
     review(id?: string): Promise<ReviewData>;
     fromSession(): Promise<ActiveMeasurementMeta>;
     loadSet(path: string): Promise<ActiveMeasurementMeta>;
-  };
-  /** @deprecated Use `impulse.measurements.current()` instead. */
-  measurement: {
-    current(): Promise<ActiveMeasurementMeta | null>;
   };
   calibrations: {
     list(): Promise<LibraryCalibrationEntry[]>;

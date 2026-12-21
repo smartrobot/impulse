@@ -19,7 +19,6 @@ pub const MAX_BUNDLE_BYTES: usize = 50 * 1024 * 1024;
 const MAX_EXTRACTED_BYTES: u64 = 100 * 1024 * 1024;
 /// Metadata filename stored inside each installed app directory.
 const META_FILE: &str = ".impulse-meta.json";
-const LEGACY_META_FILE: &str = ".avrcal-meta.json";
 const STORAGE_FILE: &str = ".storage.json";
 const MAX_STORAGE_BYTES: usize = 2 * 1024 * 1024;
 
@@ -189,10 +188,7 @@ impl AppManager {
             return None;
         }
         let rel = sanitize_rel_path(rel_path)?;
-        if matches!(
-            rel.as_os_str().to_str(),
-            Some(META_FILE | LEGACY_META_FILE | STORAGE_FILE)
-        ) {
+        if matches!(rel.as_os_str().to_str(), Some(META_FILE | STORAGE_FILE)) {
             return None;
         }
         let app_dir = match self.get(id) {
@@ -754,9 +750,7 @@ fn normalize_permissions(mut list: Vec<AppPermission>, include_dsp: bool) -> Vec
 }
 
 fn read_meta(dir: &Path) -> Option<InstalledApp> {
-    let bytes = std::fs::read(dir.join(META_FILE))
-        .or_else(|_| std::fs::read(dir.join(LEGACY_META_FILE)))
-        .ok()?;
+    let bytes = std::fs::read(dir.join(META_FILE)).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -766,9 +760,7 @@ fn write_meta(dir: &Path, meta: &InstalledApp) -> Result<(), String> {
 }
 
 fn read_manifest(dir: &Path) -> Option<BundleManifest> {
-    let bytes = std::fs::read(dir.join("impulse-app.json"))
-        .or_else(|_| std::fs::read(dir.join("avrcal-app.json")))
-        .ok()?;
+    let bytes = std::fs::read(dir.join("impulse-app.json")).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -836,10 +828,7 @@ fn extract_zip_safely(bytes: &[u8], dest: &Path) -> Result<(), String> {
 }
 
 fn unwrap_single_root_dir(dir: &Path) -> Result<(), String> {
-    if dir.join("index.html").is_file()
-        || dir.join("impulse-app.json").is_file()
-        || dir.join("avrcal-app.json").is_file()
-    {
+    if dir.join("index.html").is_file() || dir.join("impulse-app.json").is_file() {
         return Ok(());
     }
     let entries: Vec<PathBuf> = std::fs::read_dir(dir)

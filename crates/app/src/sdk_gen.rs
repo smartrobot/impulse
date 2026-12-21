@@ -343,10 +343,6 @@ export interface ImpulseSDK {
     fromSession(): Promise<ActiveMeasurementMeta>;
     loadSet(path: string): Promise<ActiveMeasurementMeta>;
   };
-  /** @deprecated Use `impulse.measurements.current()` instead. */
-  measurement: {
-    current(): Promise<ActiveMeasurementMeta | null>;
-  };
   calibrations: {
     list(): Promise<LibraryCalibrationEntry[]>;
     get(id: string): Promise<CalibrationGetReply>;

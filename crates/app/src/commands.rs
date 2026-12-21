@@ -532,19 +532,6 @@ pub async fn app_bridge_call(
     .await
 }
 
-/// Native DSP entrypoint invoked directly through Tauri IPC from hosted HTML apps.
-#[tauri::command]
-pub async fn dsp_call(
-    dsp: State<'_, DspRuntime>,
-    op: String,
-    payload: serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    let runtime = dsp.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || runtime.dispatch(&op, payload))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
 #[tauri::command]
 pub fn open_app_window(
     app: AppHandle,

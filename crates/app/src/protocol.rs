@@ -33,7 +33,7 @@ pub fn handle_request(apps: &AppManager, request: &Request<Vec<u8>>) -> Response
     let path = request.uri().path();
     let trimmed = path.trim_start_matches('/');
 
-    if trimmed == "sdk/impulse.js" || trimmed == "sdk/avrcal.js" {
+    if trimmed == "sdk/impulse.js" {
         return response_bytes(StatusCode::OK, "application/javascript; charset=utf-8", IMPULSE_SDK_JS.as_bytes().to_vec());
     }
     if trimmed == "sdk/impulse.d.ts" {
@@ -92,7 +92,7 @@ fn response_bytes(status: StatusCode, content_type: &str, body: Vec<u8>) -> Resp
 }
 
 fn inject_sdk_if_needed(html: &str) -> String {
-    if html.contains("/sdk/impulse.js") || html.contains("/sdk/avrcal.js") {
+    if html.contains("/sdk/impulse.js") {
         return html.to_string();
     }
     const TAG: &str = r#"<script src="/sdk/impulse.js"></script>"#;

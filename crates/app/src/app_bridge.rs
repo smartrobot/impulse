@@ -447,9 +447,6 @@ pub struct ListMeasurementsFilter {
 pub struct LoadMeasurementOptions {
     #[ts(optional)]
     pub prefix: Option<String>,
-    #[serde(rename = "setActive")]
-    #[ts(optional)]
-    pub set_active_camel: Option<bool>,
     #[ts(optional)]
     pub set_active: Option<bool>,
 }
@@ -464,19 +461,10 @@ pub struct SaveCalibrationOptions {
 
 #[derive(Deserialize, Default, ts_rs::TS)]
 pub struct AvrUploadStatusOptions {
-    #[serde(rename = "audysseyPort")]
-    #[ts(optional)]
-    pub audyssey_port_camel: Option<u16>,
     #[ts(optional)]
     pub audyssey_port: Option<u16>,
-    #[serde(rename = "diracPort")]
-    #[ts(optional)]
-    pub dirac_port_camel: Option<u16>,
     #[ts(optional)]
     pub dirac_port: Option<u16>,
-    #[serde(rename = "diracRestPort")]
-    #[ts(optional)]
-    pub dirac_rest_port_camel: Option<u16>,
     #[ts(optional)]
     pub dirac_rest_port: Option<u16>,
 }

@@ -130,7 +130,6 @@ pub fn run() {
             commands::remove_app,
             commands::set_app_permissions,
             commands::app_bridge_call,
-            commands::dsp_call,
             commands::open_app_window,
             commands::inspect_avr_upload_status,
             commands::inspect_upload_file,
