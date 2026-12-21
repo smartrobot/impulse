@@ -32,7 +32,7 @@ pub const UPLOAD_EVENT: &str = "upload-event";
 /// Emitted when a hosted app stages a calibration package for the Upload tab.
 pub const UPLOAD_STAGED_EVENT: &str = "upload-staged";
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct ReceiverInfo {
     pub host: String,
     pub name: Option<String>,

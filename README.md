@@ -83,8 +83,8 @@ Inspect, compare, and upload calibrations directly to your receiver over the net
 Run custom room-calibration and analysis web apps right inside IMPULSE:
 
 - Install apps from **GitHub**, **GitLab**, **Forgejo / Gitea / Codeberg** (including self-hosted instances), static `impulse-release.json` feeds, local `.html` / `.zip` files, or live-linked developer folders — with SemVer update checks, SHA-256 verification, and `min_impulse_version` compatibility gates.
-- Fine-grained, Rust-enforced per-app permissions (`dsp`, `measurements`, `files`, `avr:read`, `avr:write`) with interactive in-app prompts and isolated per-app storage.
-- Apps can read and write Impulse's recoverable **Measurement Library** (`raw` / `validation` / `reference` sets with full EQ provenance) and **Calibration Library**, run Impulse's native Rust `f64` DSP engine (`window.impulse.dsp`), and hand off finished filters straight into the **Upload** tab (`impulse.upload.stage(...)`).
+- Per-app permissions (`dsp`, `measurements`, `files`, `avr:read`, `avr:write`) with interactive in-app prompts and isolated per-app storage.
+- Apps can read and write Impulse's **Measurement Library** (`raw` / `validation` / `reference` sets) and **Calibration Library**, call Impulse's built-in DSP engine (`window.impulse.dsp`), and send finished filters straight to the **Upload** tab (`impulse.upload.stage(...)`).
 
 ---
 
@@ -92,7 +92,7 @@ Run custom room-calibration and analysis web apps right inside IMPULSE:
 - [Kodi & CoreELEC Setup Guide](docs/kodi-setup.md) — Enable Kodi's web server and Dolby TrueHD / multi-channel HDMI passthrough on Android TV, CoreELEC, Windows, and Linux.
 - [IMPULSE Calibration Format (`*.impcal.json`)](docs/impulse-calibration-format.md) — Open JSON schema for Audyssey XT32 and Dirac Live uploads.
 - [App Authoring & Multi-Forge Publishing Guide](docs/app-authoring.md) — Manifest schema, live local development, and CI release templates for GitHub, Forgejo/Gitea/Codeberg, and GitLab.
-- [IMPULSE App SDK TypeScript Definitions](docs/impulse-sdk.d.ts) — Full `window.impulse` type declarations for app authors.
+- [IMPULSE App SDK](sdk/) — Typed `impulse` client and TypeScript definitions ([`sdk/src/types.ts`](sdk/src/types.ts)).
 
 ---
 

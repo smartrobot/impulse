@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 /// limit for every source.
 pub const MAX_POSITIONS: u32 = 8;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum PositionState {
     Ok,
@@ -20,7 +20,7 @@ pub enum PositionState {
     Failed,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct PositionView {
     pub position: u32,
     pub state: PositionState,

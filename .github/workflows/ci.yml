@@ -22,6 +22,8 @@ jobs:
       - run: npm ci
       - run: npm test -- --run
       - run: npm run build
+      - name: Type-check generated TypeScript SDK
+        run: npx tsc -p ../sdk/tsconfig.json --noEmit
 
   test-rust:
     runs-on: ubuntu-latest

@@ -9,5 +9,6 @@ publish.workspace = true
 [dependencies]
 thiserror.workspace = true
 serde.workspace = true
+ts-rs.workspace = true
 rustfft = "6.4.1"
 realfft = "3.5.1"

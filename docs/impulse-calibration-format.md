@@ -76,8 +76,8 @@ Provide **either**:
   "description": "Custom 4-layer multirate correction with bass routing",
   "filter_type": "Dirac Live",
   "slot": 2,
-  "created_by": "avrcal Python SDK",
-  "notes": "Verified on AVR-X3800H 48 kHz engine",
+  "created_by": "My Calibration App",
+  "notes": "48 kHz multi-channel room correction",
   "channels": ["FL", "C", "FR", "SLA", "SRA", "SW1"],
   "inputs": [
     { "channel": "FL", "gain_db": 0.0, "delay_ms": 0.0 },
@@ -105,4 +105,4 @@ Provide **either**:
 ### Cell Supply Modes (per `(input, output)` cell)
 Provide **either**:
 - **Single-rate FIR shorthand (`fir_48k`):** IMPULSE resamples to `32 / 44.1 / 48 kHz` and decomposes into Dirac's 4 multirate layers (`fs`, `fs/4`, `fs/16`, `fs/64`, max 256 taps/layer; cross cells use layer 3 only).
-- **Explicit 4-layer multirate `rates` (`32000`, `44100`, `48000`):** Exact per-layer `taps` and `bulk_delay` values matching the receiver's `GetFilterInfo` limits, enabling full custom MIMO / ART-style cross-channel designs.
+- **Explicit 4-layer multirate `rates` (`32000`, `44100`, `48000`):** Exact per-layer `taps` and `bulk_delay` values matching the receiver's `GetFilterInfo` limits, enabling custom multi-channel MIMO cross-channel designs.

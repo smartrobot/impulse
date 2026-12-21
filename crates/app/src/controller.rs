@@ -62,7 +62,7 @@ pub struct CoreelecStart {
 }
 
 /// Everything the page shows about the session, returned after every action.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct SessionView {
     /// "audyssey", "usb", or "coreelec"; `None` when no session is active.
     pub kind: Option<String>,

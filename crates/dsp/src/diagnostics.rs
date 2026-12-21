@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
 /// Excess group delay result on a frequency axis.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct ExcessGroupDelayResult {
     pub freqs_hz: Vec<f64>,
     pub total_gd_ms: Vec<f64>,
@@ -66,7 +66,7 @@ pub fn excess_group_delay_ms(
 }
 
 /// Morlet Continuous Wavelet Transform spectrogram.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct WaveletSpectrogramResult {
     pub freqs_hz: Vec<f64>,
     pub times_ms: Vec<f64>,
@@ -157,7 +157,7 @@ pub fn wavelet_spectrogram(
 }
 
 /// Octave or fractional-octave band decay and clarity metrics.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct BandDecayEntry {
     pub center_hz: f64,
     pub edt_s: Option<f64>,
@@ -245,7 +245,7 @@ pub fn band_decay(ir: &[f64], sample_rate: f64, bands_hz: &[f64], octave_fractio
 }
 
 /// Welch dual-FFT transfer function (`H1`, `H2`) and magnitude-squared coherence `gamma^2(f)`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct CoherenceResult {
     pub freqs_hz: Vec<f64>,
     pub h1_mag_db: Vec<f64>,
@@ -333,7 +333,7 @@ pub fn transfer_coherence(
 }
 
 /// Farina log-sweep harmonic distortion curves.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct SweepHarmonicsResult {
     pub freqs_hz: Vec<f64>,
     /// Fundamental magnitude in dB.

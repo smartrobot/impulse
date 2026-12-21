@@ -24,7 +24,7 @@ const STORAGE_FILE: &str = ".storage.json";
 const MAX_STORAGE_BYTES: usize = 2 * 1024 * 1024;
 
 /// Capability permissions that an installed app can request and be granted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ts_rs::TS)]
 pub enum AppPermission {
     /// Pure in-memory acoustic DSP math & IR workspace (always granted).
     #[serde(rename = "dsp")]
@@ -53,7 +53,7 @@ impl AppPermission {
     ];
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum AppKind {
     SingleHtml,
@@ -89,7 +89,7 @@ fn default_dsp_perms() -> Vec<AppPermission> {
 }
 
 /// Metadata for an installed or linked app.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct InstalledApp {
     pub id: String,
     pub name: String,
@@ -109,6 +109,7 @@ pub struct InstalledApp {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_path: Option<String>,
     pub sha256: Option<String>,
+    #[ts(type = "number")]
     pub installed_at_unix: u64,
     #[serde(default = "default_dsp_perms")]
     pub requested_permissions: Vec<AppPermission>,

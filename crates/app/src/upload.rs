@@ -56,7 +56,7 @@ pub enum UploadEvent {
 // Read-only live AVR status for the Upload tab
 // =============================================================================
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct AvrChannelSnapshot {
     pub channel: String,
     pub distance_m: Option<f64>,
@@ -64,7 +64,7 @@ pub struct AvrChannelSnapshot {
     pub crossover_hz: Option<u32>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct DiracSlotSummary {
     /// 0-based slot index (0..=2 -> UI displays Slot 1..3).
     pub index: i32,
@@ -75,7 +75,7 @@ pub struct DiracSlotSummary {
     pub outputs: i32,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct AvrUploadStatus {
     pub host: String,
     pub model: Option<String>,

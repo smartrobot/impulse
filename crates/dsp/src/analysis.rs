@@ -14,7 +14,7 @@ use rustfft::num_complex::Complex64;
 use serde::{Deserialize, Serialize};
 
 /// Result of an FFT cross-correlation between two signals.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct CrossCorrelationResult {
     /// Integer lag in samples where `b` best aligns with `a` (positive => `b` arrives later than `a`).
     pub lag_samples: isize,
@@ -139,7 +139,7 @@ pub fn etc_db(ir: &[f64]) -> Result<Vec<f64>> {
 }
 
 /// Schroeder reverse-integrated Energy Decay Curve (EDC) and RT60 decay estimates.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct SchroederDecay {
     pub edc_db: Vec<f64>,
     pub edt_s: Option<f64>,
@@ -252,7 +252,7 @@ pub fn group_delay_ms(freqs_hz: &[f64], phase_deg: &[f64]) -> Result<Vec<f64>> {
 }
 
 /// Cumulative Spectral Decay (CSD / Waterfall) matrix.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct WaterfallResult {
     pub freqs_hz: Vec<f64>,
     pub slice_times_ms: Vec<f64>,

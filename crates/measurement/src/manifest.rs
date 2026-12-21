@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// High-level purpose of a measurement set.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum MeasurementRole {
     /// Unclassified or legacy measurement set.
@@ -24,7 +24,7 @@ pub enum MeasurementRole {
 }
 
 /// Snapshot of receiver EQ and bass-management state when the measurement was taken.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 pub struct EqState {
     /// Active room correction system (`"off"`, `"audyssey"`, `"dirac"`, etc.).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,14 +81,14 @@ pub struct Manifest {
     pub extra: serde_json::Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 pub struct Receiver {
     pub model: Option<String>,
     pub host: Option<String>,
     pub firmware: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Mic {
     /// USB measurement mic with a per-unit calibration file.
@@ -108,7 +108,7 @@ pub enum Mic {
 }
 
 /// What the stored amplitudes mean.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 pub struct Scale {
     /// Factor applied to the raw deconvolved/received response to get the
     /// stored samples; the same for every response in the set.

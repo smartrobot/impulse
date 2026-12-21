@@ -13,6 +13,7 @@ pub mod positions;
 pub mod protocol;
 pub mod review;
 pub mod save;
+pub mod sdk_gen;
 pub mod upload;
 pub mod workdir;
 

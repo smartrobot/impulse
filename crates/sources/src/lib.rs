@@ -37,7 +37,7 @@ pub enum Event {
     Log { line: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
 pub struct ChannelStatus {
     /// Channel code ("FL", "C", "SW1", ...).
     pub id: String,
@@ -48,7 +48,7 @@ pub struct ChannelStatus {
 }
 
 /// The result of one position.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
 pub struct PositionReport {
     /// 0-based; 0 is the main listening position.
     pub position: u32,

@@ -2,7 +2,25 @@
 
 Impulse runs single-file `.html` apps and multi-file `.zip` / folder web bundles natively inside its sandboxed desktop webview and injects `window.impulse` (`/sdk/impulse.js`) automatically.
 
-TypeScript declarations for the full SDK live in [impulse-sdk.d.ts](./impulse-sdk.d.ts).
+## TypeScript SDK
+
+TypeScript bindings live in [`sdk/`](../sdk/).
+
+- **Bundled apps (Vite / React / Vue / Svelte):**
+  Add `impulse-sdk` from [`sdk/`](../sdk/) and import `impulse`:
+  ```ts
+  import { impulse, isRunningInImpulse } from "impulse-sdk";
+
+  if (isRunningInImpulse()) {
+    const meta = await impulse.measurements.current();
+    const fr = await impulse.dsp.fft({
+      ir_id: meta?.responses[0]?.ir_id,
+      log_grid: [20, 20000, 24],
+    });
+  }
+  ```
+- **Single-file HTML apps:**
+  `window.impulse` is injected automatically at runtime; type declarations are in [`sdk/src/types.ts`](../sdk/src/types.ts) (also served inside Impulse at `/sdk/impulse.d.ts`).
 
 ---
 

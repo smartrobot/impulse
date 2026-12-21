@@ -74,14 +74,14 @@ impl CellKind {
 }
 
 /// One layer: FIR taps at the layer rate and a bulk delay in layer-rate samples.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, ts_rs::TS)]
 pub struct LayerDesign {
     pub taps: Vec<f32>,
     pub bulk_delay: u32,
 }
 
 /// The four layers of one cell at one base rate.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, ts_rs::TS)]
 pub struct CellDesign {
     pub layers: [LayerDesign; 4],
 }

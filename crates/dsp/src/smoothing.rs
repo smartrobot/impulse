@@ -5,7 +5,7 @@ use crate::grid::{amplitude_to_db, db_to_amplitude, db_to_power, power_to_db, wr
 use serde::{Deserialize, Serialize};
 
 /// Acoustic smoothing mode.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SmoothingKind {
     None,

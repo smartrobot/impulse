@@ -106,12 +106,13 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), String> {
 // Measurement Library (`sessions/`)
 // =============================================================================
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct LibraryMeasurementEntry {
     pub id: String,
     pub dir: String,
     pub label: String,
     pub created: String,
+    #[ts(type = "number")]
     pub modified_unix: u64,
     pub role: MeasurementRole,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -133,51 +134,77 @@ pub struct LibraryMeasurementEntry {
     pub extra: Value,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, ts_rs::TS)]
 pub struct MeasurementMetaPatch {
+    #[ts(optional)]
     pub label: Option<String>,
+    #[ts(optional)]
     pub role: Option<MeasurementRole>,
+    #[ts(optional)]
     pub notes: Option<Option<String>>,
+    #[ts(optional)]
     pub tags: Option<Vec<String>>,
+    #[ts(optional)]
     pub eq_state: Option<Option<EqState>>,
+    #[ts(optional)]
     pub validates: Option<Option<String>>,
+    #[ts(optional)]
     pub extra: Option<Value>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ts_rs::TS)]
 pub struct SaveMeasurementResponseInput {
     #[serde(default)]
+    #[ts(as = "Option<u32>", optional)]
     pub position: u32,
     pub channel: String,
     #[serde(default)]
+    #[ts(as = "Option<usize>", optional)]
     pub reference_index: usize,
     /// Load samples from an existing `DspRuntime` workspace IR ID.
+    #[ts(optional)]
     pub ir_id: Option<String>,
     /// Or provide inline samples directly.
+    #[ts(optional)]
     pub samples: Option<Vec<f64>>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, ts_rs::TS)]
 pub struct SaveMeasurementRequest {
+    #[ts(optional)]
     pub id: Option<String>,
+    #[ts(optional)]
     pub label: Option<String>,
     #[serde(default)]
+    #[ts(optional)]
     pub role: Option<MeasurementRole>,
+    #[ts(optional)]
     pub notes: Option<String>,
     #[serde(default)]
+    #[ts(as = "Option<Vec<String>>", optional)]
     pub tags: Vec<String>,
+    #[ts(optional)]
     pub eq_state: Option<EqState>,
+    #[ts(optional)]
     pub validates: Option<String>,
+    #[ts(optional)]
     pub receiver: Option<Receiver>,
+    #[ts(optional)]
     pub mic: Option<Mic>,
+    #[ts(optional)]
     pub sample_rate: Option<u32>,
+    #[ts(optional)]
     pub scale: Option<Scale>,
+    #[ts(optional)]
     pub master_volume: Option<String>,
     #[serde(default)]
+    #[ts(as = "Option<BTreeMap<String, BTreeMap<String, String>>>", optional)]
     pub speaker_settings: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default)]
+    #[ts(as = "Option<Value>", optional)]
     pub extra: Value,
     #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
     pub overwrite: bool,
     pub responses: Vec<SaveMeasurementResponseInput>,
 }
@@ -496,7 +523,7 @@ impl MeasurementLibrary {
 // Calibration Library (`calibrations/`)
 // =============================================================================
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct LibraryCalibrationEntry {
     pub id: String,
     pub path: String,
@@ -504,6 +531,7 @@ pub struct LibraryCalibrationEntry {
     pub target: String,
     pub channels: Vec<String>,
     pub created: String,
+    #[ts(type = "number")]
     pub created_at_unix: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_app: Option<String>,
@@ -517,16 +545,23 @@ pub struct LibraryCalibrationEntry {
     pub tags: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, ts_rs::TS)]
 pub struct SaveCalibrationMeta {
+    #[ts(optional)]
     pub id: Option<String>,
+    #[ts(optional)]
     pub title: Option<String>,
+    #[ts(optional)]
     pub measurement_id: Option<String>,
+    #[ts(optional)]
     pub slot_or_preset: Option<String>,
+    #[ts(optional)]
     pub notes: Option<String>,
     #[serde(default)]
+    #[ts(as = "Option<Vec<String>>", optional)]
     pub tags: Vec<String>,
     #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
     pub overwrite: bool,
 }
 

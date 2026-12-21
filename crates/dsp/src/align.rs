@@ -63,7 +63,7 @@ pub fn xo_live_sum(
 }
 
 /// Optimal delay & polarity result from a band-limited alignment search.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ts_rs::TS)]
 pub struct DelayPolarityResult {
     pub delay_ms: f64,
     pub inverted: bool,

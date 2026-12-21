@@ -31,6 +31,7 @@ realfft = "3.5.1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "charset"] }
 serde.workspace = true
 serde_json.workspace = true
+ts-rs.workspace = true
 sha2 = "0.11"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["signal"] }

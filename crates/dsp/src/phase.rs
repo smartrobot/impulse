@@ -64,7 +64,7 @@ pub fn minimum_phase_impulse(ir: &[f64], fft_len: Option<usize>) -> Result<Vec<f
 }
 
 /// Phase decomposition result on a frequency grid.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct PhaseDecomposition {
     pub freqs_hz: Vec<f64>,
     pub mag_db: Vec<f64>,

@@ -87,7 +87,7 @@ pub fn ifft_in_place(buffer: &mut [Complex64]) -> Result<()> {
 }
 
 /// Linear frequency-response evaluation of an impulse response on its FFT bins.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 pub struct FrequencyResponse {
     pub freqs_hz: Vec<f64>,
     pub mag_db: Vec<f64>,

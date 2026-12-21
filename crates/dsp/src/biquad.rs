@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
 /// Normalized biquad section `H(z) = (b0 + b1 z^-1 + b2 z^-2) / (1 + a1 z^-1 + a2 z^-2)`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 pub struct BiquadCoeffs {
     pub b0: f64,
     pub b1: f64,
@@ -17,7 +17,7 @@ pub struct BiquadCoeffs {
 }
 
 /// Parametric EQ / filter section descriptor.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FilterKind {
     Peaking { freq_hz: f64, q: f64, gain_db: f64 },
@@ -31,7 +31,7 @@ pub enum FilterKind {
 }
 
 /// Crossover prototype family.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum CrossoverShape {
     Butterworth,
@@ -248,7 +248,7 @@ pub fn filtfilt_samples(samples: &[f64], sections: &[BiquadCoeffs]) -> Result<Ve
 }
 
 /// Optimization bounds for a parametric biquad band.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ts_rs::TS)]
 pub struct BiquadBounds {
     pub min_freq_hz: f64,
     pub max_freq_hz: f64,
@@ -259,7 +259,7 @@ pub struct BiquadBounds {
 }
 
 /// Result of bounded nonlinear least-squares biquad optimization.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct OptimizeBiquadsResult {
     pub filters: Vec<FilterKind>,
     pub sections: Vec<BiquadCoeffs>,

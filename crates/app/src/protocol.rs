@@ -9,6 +9,7 @@ use tauri::http::{Request, Response, StatusCode, header};
 /// Custom URI scheme registered with Tauri.
 pub const SCHEME: &str = "impulse";
 const IMPULSE_SDK_JS: &str = include_str!("../assets/impulse.js");
+const IMPULSE_SDK_DTS: &str = include_str!("../../../sdk/src/types.ts");
 
 /// Platform-appropriate origin for the `impulse` custom protocol in Tauri 2.
 ///
@@ -34,6 +35,9 @@ pub fn handle_request(apps: &AppManager, request: &Request<Vec<u8>>) -> Response
 
     if trimmed == "sdk/impulse.js" || trimmed == "sdk/avrcal.js" {
         return response_bytes(StatusCode::OK, "application/javascript; charset=utf-8", IMPULSE_SDK_JS.as_bytes().to_vec());
+    }
+    if trimmed == "sdk/impulse.d.ts" {
+        return response_bytes(StatusCode::OK, "text/plain; charset=utf-8", IMPULSE_SDK_DTS.as_bytes().to_vec());
     }
 
     if let Some(rest) = trimmed.strip_prefix("apps/") {
@@ -137,6 +141,11 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
         assert!(String::from_utf8(res.into_body()).unwrap().contains("global.impulse"));
+
+        let req = Request::builder().uri("impulse://localhost/sdk/impulse.d.ts").body(Vec::new()).unwrap();
+        let res = handle_request(&mgr, &req);
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(String::from_utf8(res.into_body()).unwrap().contains("export interface ImpulseSDK"));
 
         let req = Request::builder().uri("impulse://localhost/apps/missing/").body(Vec::new()).unwrap();
         let res = handle_request(&mgr, &req);

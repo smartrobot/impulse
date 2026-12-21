@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
 /// Phase mode used when synthesizing a time-domain FIR filter from a frequency-domain curve.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum FirPhaseMode {
     /// Causal minimum-phase FIR via the real cepstrum.
@@ -22,7 +22,7 @@ pub enum FirPhaseMode {
 }
 
 /// Convolution output length mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ConvolveMode {
     /// Full linear convolution (`a.len() + b.len() - 1`).

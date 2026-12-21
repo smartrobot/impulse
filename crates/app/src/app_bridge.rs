@@ -6,9 +6,10 @@
 use crate::apps::{AppManager, AppPermission};
 use crate::commands::{UPLOAD_STAGED_EVENT, discover_impl};
 use crate::controller::Controller;
-use crate::dsp_api::DspRuntime;
+use crate::dsp_api::{DspRuntime, RemovedReply};
 use crate::library::{
-    CalibrationLibrary, MeasurementLibrary, MeasurementMetaPatch, SaveCalibrationMeta, SaveMeasurementRequest,
+    CalibrationLibrary, LibraryCalibrationEntry, MeasurementLibrary, MeasurementMetaPatch, SaveCalibrationMeta,
+    SaveMeasurementRequest,
 };
 use crate::review::build_review;
 use crate::upload::{inspect_avr_upload_status, stage_upload_package};
@@ -18,7 +19,7 @@ use avrcal_dirac::DiracClient;
 use avrcal_measurement::{MeasurementRole, MeasurementSet};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -119,11 +120,12 @@ pub async fn execute_call(
             "list" => serde_json::to_value(apps.list()).map_err(|e| e.to_string()),
             "permissions" => {
                 let meta = apps.get(app_id).ok_or_else(|| format!("app {app_id:?} not found"))?;
-                Ok(json!({
-                    "id": meta.id,
-                    "requested": meta.requested_permissions,
-                    "granted": meta.granted_permissions,
-                }))
+                serde_json::to_value(AppPermissionsInfo {
+                    id: meta.id,
+                    requested: meta.requested_permissions,
+                    granted: meta.granted_permissions,
+                })
+                .map_err(|e| e.to_string())
             }
             _ => Err(format!("unknown apps operation: {op:?}")),
         },
@@ -140,11 +142,87 @@ pub async fn execute_call(
     }
 }
 
-#[derive(Deserialize, Default)]
-struct PickerRequest {
-    title: Option<String>,
-    default_name: Option<String>,
-    extensions: Option<Vec<String>>,
+#[derive(Serialize, ts_rs::TS)]
+pub struct AppPermissionsInfo {
+    pub id: String,
+    pub requested: Vec<AppPermission>,
+    pub granted: Vec<AppPermission>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct PermissionRequestReply {
+    pub permission: AppPermission,
+    pub granted: bool,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct StorageSetReply {
+    pub ok: bool,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct PathReply {
+    pub path: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct ReadTextReply {
+    pub path: String,
+    pub content: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct WriteFileReply {
+    pub path: String,
+    pub bytes: usize,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct ReadBytesReply {
+    pub path: String,
+    pub base64: String,
+    pub bytes: usize,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct DeletedReply {
+    pub deleted: bool,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct CalibrationGetReply {
+    pub entry: LibraryCalibrationEntry,
+    pub payload: Value,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct StageUploadReply {
+    pub staged: bool,
+    pub path: String,
+    pub target: String,
+    pub title: String,
+    pub channels: usize,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct DenonVolumeReply {
+    pub mv: String,
+    pub db: f64,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct DebugReply {
+    pub debug: String,
+}
+
+#[derive(Deserialize, Default, ts_rs::TS)]
+pub struct PickerRequest {
+    #[ts(optional)]
+    pub title: Option<String>,
+    #[ts(optional)]
+    pub default_name: Option<String>,
+    #[ts(optional)]
+    pub extensions: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -188,12 +266,12 @@ fn handle_storage(apps: &AppManager, app_id: &str, op: &str, payload: Value) -> 
         "set" => {
             let req: StorageSetRequest = serde_json::from_value(payload).map_err(|e| format!("invalid storage set: {e}"))?;
             apps.storage_set(app_id, &req.key, req.value)?;
-            Ok(json!({ "ok": true }))
+            serde_json::to_value(StorageSetReply { ok: true }).map_err(|e| e.to_string())
         }
         "delete" => {
             let req: StorageKeyRequest = serde_json::from_value(payload).map_err(|e| format!("invalid key: {e}"))?;
             let removed = apps.storage_delete(app_id, &req.key)?;
-            Ok(json!({ "removed": removed }))
+            serde_json::to_value(RemovedReply { removed }).map_err(|e| e.to_string())
         }
         "keys" => {
             let keys = apps.storage_keys(app_id)?;
@@ -236,7 +314,7 @@ async fn handle_files(
             };
             let path = fp.into_path().map_err(|e| e.to_string())?;
             files.allow_read(app_id, path.clone());
-            Ok(json!({ "path": path.to_string_lossy() }))
+            serde_json::to_value(PathReply { path: path.to_string_lossy().into_owned() }).map_err(|e| e.to_string())
         }
         "pick_directory" => {
             let req: PickerRequest = serde_json::from_value(payload).unwrap_or_default();
@@ -255,7 +333,7 @@ async fn handle_files(
             };
             let path = fp.into_path().map_err(|e| e.to_string())?;
             files.allow_dir(app_id, path.clone());
-            Ok(json!({ "path": path.to_string_lossy() }))
+            serde_json::to_value(PathReply { path: path.to_string_lossy().into_owned() }).map_err(|e| e.to_string())
         }
         "pick_save_file" => {
             let req: PickerRequest = serde_json::from_value(payload).unwrap_or_default();
@@ -284,7 +362,7 @@ async fn handle_files(
             let path = fp.into_path().map_err(|e| e.to_string())?;
             files.allow_write(app_id, path.clone());
             files.allow_read(app_id, path.clone());
-            Ok(json!({ "path": path.to_string_lossy() }))
+            serde_json::to_value(PathReply { path: path.to_string_lossy().into_owned() }).map_err(|e| e.to_string())
         }
         "read_text" => {
             let req: PathRequest = serde_json::from_value(payload).map_err(|e| format!("invalid path: {e}"))?;
@@ -313,7 +391,8 @@ fn read_scoped_text(files: &ScopedFiles, app_id: &str, path: &Path) -> Result<Va
         return Err("access denied: files can only be read after being chosen via impulse.files.pickFile/pickDirectory".into());
     }
     let content = std::fs::read_to_string(path).map_err(|e| format!("failed to read file: {e}"))?;
-    Ok(json!({ "path": path.to_string_lossy(), "content": content }))
+    serde_json::to_value(ReadTextReply { path: path.to_string_lossy().into_owned(), content })
+        .map_err(|e| e.to_string())
 }
 
 fn write_scoped_text(files: &ScopedFiles, app_id: &str, path: &Path, content: &str) -> Result<Value, String> {
@@ -321,7 +400,8 @@ fn write_scoped_text(files: &ScopedFiles, app_id: &str, path: &Path, content: &s
         return Err("access denied: files can only be written to a path chosen via impulse.files.pickSaveFile".into());
     }
     std::fs::write(path, content).map_err(|e| format!("failed to write file: {e}"))?;
-    Ok(json!({ "path": path.to_string_lossy(), "bytes": content.len() }))
+    serde_json::to_value(WriteFileReply { path: path.to_string_lossy().into_owned(), bytes: content.len() })
+        .map_err(|e| e.to_string())
 }
 
 fn read_scoped_bytes(files: &ScopedFiles, app_id: &str, path: &Path) -> Result<Value, String> {
@@ -334,7 +414,12 @@ fn read_scoped_bytes(files: &ScopedFiles, app_id: &str, path: &Path) -> Result<V
     }
     let bytes = std::fs::read(path).map_err(|e| format!("failed to read file: {e}"))?;
     let b64 = BASE64_STD.encode(&bytes);
-    Ok(json!({ "path": path.to_string_lossy(), "base64": b64, "bytes": bytes.len() }))
+    serde_json::to_value(ReadBytesReply {
+        path: path.to_string_lossy().into_owned(),
+        base64: b64,
+        bytes: bytes.len(),
+    })
+    .map_err(|e| e.to_string())
 }
 
 fn write_scoped_bytes(files: &ScopedFiles, app_id: &str, path: &Path, b64: &str) -> Result<Value, String> {
@@ -346,13 +431,54 @@ fn write_scoped_bytes(files: &ScopedFiles, app_id: &str, path: &Path, b64: &str)
         return Err(format!("payload exceeds {} MiB limit", MAX_BINARY_FILE_BYTES / (1024 * 1024)));
     }
     std::fs::write(path, &bytes).map_err(|e| format!("failed to write file: {e}"))?;
-    Ok(json!({ "path": path.to_string_lossy(), "bytes": bytes.len() }))
+    serde_json::to_value(WriteFileReply { path: path.to_string_lossy().into_owned(), bytes: bytes.len() })
+        .map_err(|e| e.to_string())
 }
 
-#[derive(Deserialize, Default)]
-struct ListMeasurementsFilter {
-    role: Option<MeasurementRole>,
-    tag: Option<String>,
+#[derive(Deserialize, Default, ts_rs::TS)]
+pub struct ListMeasurementsFilter {
+    #[ts(optional)]
+    pub role: Option<MeasurementRole>,
+    #[ts(optional)]
+    pub tag: Option<String>,
+}
+
+#[derive(Deserialize, Default, ts_rs::TS)]
+pub struct LoadMeasurementOptions {
+    #[ts(optional)]
+    pub prefix: Option<String>,
+    #[serde(rename = "setActive")]
+    #[ts(optional)]
+    pub set_active_camel: Option<bool>,
+    #[ts(optional)]
+    pub set_active: Option<bool>,
+}
+
+#[derive(Deserialize, Default, ts_rs::TS)]
+pub struct SaveCalibrationOptions {
+    #[ts(optional)]
+    pub stage: Option<bool>,
+    #[serde(flatten)]
+    pub meta: SaveCalibrationMeta,
+}
+
+#[derive(Deserialize, Default, ts_rs::TS)]
+pub struct AvrUploadStatusOptions {
+    #[serde(rename = "audysseyPort")]
+    #[ts(optional)]
+    pub audyssey_port_camel: Option<u16>,
+    #[ts(optional)]
+    pub audyssey_port: Option<u16>,
+    #[serde(rename = "diracPort")]
+    #[ts(optional)]
+    pub dirac_port_camel: Option<u16>,
+    #[ts(optional)]
+    pub dirac_port: Option<u16>,
+    #[serde(rename = "diracRestPort")]
+    #[ts(optional)]
+    pub dirac_rest_port_camel: Option<u16>,
+    #[ts(optional)]
+    pub dirac_rest_port: Option<u16>,
 }
 
 #[derive(Deserialize)]
@@ -480,7 +606,7 @@ async fn handle_measurements(
             tauri::async_runtime::spawn_blocking(move || lib.delete(&req.id))
                 .await
                 .map_err(|e| e.to_string())??;
-            Ok(json!({ "deleted": true }))
+            serde_json::to_value(DeletedReply { deleted: true }).map_err(|e| e.to_string())
         }
         "review" => {
             let req: ReviewRequest = serde_json::from_value(payload).unwrap_or_default();
@@ -552,7 +678,7 @@ async fn handle_calibrations(
             let (entry, body) = tauri::async_runtime::spawn_blocking(move || lib.read_payload(&req.id))
                 .await
                 .map_err(|e| e.to_string())??;
-            Ok(json!({ "entry": entry, "payload": body }))
+            serde_json::to_value(CalibrationGetReply { entry, payload: body }).map_err(|e| e.to_string())
         }
         "save" => {
             let req: SaveCalibrationRequest =
@@ -584,7 +710,7 @@ async fn handle_calibrations(
             tauri::async_runtime::spawn_blocking(move || lib.delete(&req.id))
                 .await
                 .map_err(|e| e.to_string())??;
-            Ok(json!({ "deleted": true }))
+            serde_json::to_value(DeletedReply { deleted: true }).map_err(|e| e.to_string())
         }
         _ => Err(format!("unknown calibrations operation: {op:?}")),
     }
@@ -665,13 +791,14 @@ async fn handle_upload(
             .await
             .map_err(|e| e.to_string())??;
             let _ = app_handle.emit(UPLOAD_STAGED_EVENT, &preview);
-            Ok(json!({
-                "staged": true,
-                "path": preview.path,
-                "target": preview.target,
-                "title": preview.title,
-                "channels": preview.channels.len(),
-            }))
+            serde_json::to_value(StageUploadReply {
+                staged: true,
+                path: preview.path,
+                target: preview.target,
+                title: preview.title,
+                channels: preview.channels.len(),
+            })
+            .map_err(|e| e.to_string())
         }
         _ => Err(format!("unknown upload operation: {op:?}")),
     }
@@ -708,14 +835,14 @@ async fn handle_hardware(apps: &AppManager, app_id: &str, op: &str, payload: Val
             let req: HostRequest = serde_json::from_value(payload).map_err(|e| format!("invalid host: {e}"))?;
             let mv = Denon::new(&req.host).master_volume().await.map_err(|e| e.to_string())?;
             let db = db_from_mv(&mv).ok_or_else(|| format!("unexpected MV value {mv:?}"))?;
-            Ok(json!({ "mv": mv, "db": db }))
+            serde_json::to_value(DenonVolumeReply { mv, db }).map_err(|e| e.to_string())
         }
         "denon.set_volume" => {
             require_perm(apps, app_id, AppPermission::AvrWrite)?;
             let req: SetVolumeRequest = serde_json::from_value(payload).map_err(|e| format!("invalid payload: {e}"))?;
             let mv = mv_from_db(req.db).ok_or_else(|| format!("volume {} dB out of range", req.db))?;
             Denon::new(&req.host).set_master_volume_verified(&mv).await.map_err(|e| e.to_string())?;
-            Ok(json!({ "mv": mv, "db": req.db }))
+            serde_json::to_value(DenonVolumeReply { mv, db: req.db }).map_err(|e| e.to_string())
         }
         "audyssey.avr_info" => {
             require_perm(apps, app_id, AppPermission::AvrRead)?;
@@ -741,7 +868,7 @@ async fn handle_hardware(apps: &AppManager, app_id: &str, op: &str, payload: Val
                 .get_device_info(avrcal_dirac::proto::Void {})
                 .await
                 .map_err(|e| e.to_string())?;
-            Ok(json!({ "debug": format!("{info:?}") }))
+            serde_json::to_value(DebugReply { debug: format!("{info:?}") }).map_err(|e| e.to_string())
         }
         "dirac.operation_mode" => {
             require_perm(apps, app_id, AppPermission::AvrRead)?;
@@ -751,7 +878,7 @@ async fn handle_hardware(apps: &AppManager, app_id: &str, op: &str, payload: Val
                 .get_operation_mode(avrcal_dirac::proto::Void {})
                 .await
                 .map_err(|e| e.to_string())?;
-            Ok(json!({ "debug": format!("{mode:?}") }))
+            serde_json::to_value(DebugReply { debug: format!("{mode:?}") }).map_err(|e| e.to_string())
         }
         _ => Err(format!("unknown hardware operation: {op:?}")),
     }

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
 /// Window taper shape for asymmetric acoustic IR windowing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowKind {
     Rectangular,
@@ -64,7 +64,7 @@ pub fn taper_weight(kind: WindowKind, u: f64) -> f64 {
 }
 
 /// Configuration for asymmetric acoustic IR windowing around a reference sample.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ts_rs::TS)]
 pub struct IrWindowConfig {
     pub left_ms: f64,
     pub right_ms: f64,

@@ -38,13 +38,13 @@ use avrcal_dsp::window::{
 use avrcal_measurement::manifest::{EqState, MeasurementRole, Mic, Receiver, Scale};
 use avrcal_measurement::MeasurementSet;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct StoredIr {
     pub id: String,
     pub label: Option<String>,
@@ -52,7 +52,7 @@ pub struct StoredIr {
     pub samples: Vec<f64>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct StoredIrSummary {
     pub id: String,
     pub label: Option<String>,
@@ -60,7 +60,7 @@ pub struct StoredIrSummary {
     pub length: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct ActiveMeasurementResponse {
     pub position: u32,
     pub channel: String,
@@ -69,7 +69,7 @@ pub struct ActiveMeasurementResponse {
     pub length: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct ActiveMeasurementMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -79,6 +79,7 @@ pub struct ActiveMeasurementMeta {
     pub channels: Vec<String>,
     pub positions: Vec<u32>,
     pub responses: Vec<ActiveMeasurementResponse>,
+    #[ts(type = "number")]
     pub loaded_at_unix: u64,
     pub created: String,
     pub role: MeasurementRole,
@@ -203,22 +204,22 @@ impl DspRuntime {
     /// Execute one named DSP operation on a JSON payload.
     pub fn dispatch(&self, op: &str, payload: Value) -> Result<Value, String> {
         match op {
-            "info" => Ok(json!({
-                "product": "impulse",
-                "version": env!("CARGO_PKG_VERSION"),
-                "sdk_api": crate::forge::SDK_API_VERSION,
-                "capabilities": [
-                    "dsp",
-                    "measurements",
-                    "calibrations",
-                    "storage",
-                    "files",
-                    "upload",
-                    "hardware",
-                    "session"
+            "info" => to_json(ImpulseInfo {
+                product: "impulse".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
+                sdk_api: crate::forge::SDK_API_VERSION,
+                capabilities: vec![
+                    "dsp".into(),
+                    "measurements".into(),
+                    "calibrations".into(),
+                    "storage".into(),
+                    "files".into(),
+                    "upload".into(),
+                    "hardware".into(),
+                    "session".into(),
                 ],
-                "transport": "tauri-ipc",
-                "dsp_endpoints": [
+                transport: "tauri-ipc".into(),
+                dsp_endpoints: vec![
                     "log_grid", "pchip_interp", "fft", "ir_window", "offset_time_zero",
                     "invert_polarity", "add_spl_offset", "fractional_delay", "fdw",
                     "smooth", "min_phase", "unwrap_phase", "group_delay",
@@ -230,9 +231,12 @@ impl DspRuntime {
                     "trace_op", "average", "apply_calibration", "level", "rolloff",
                     "target_curve", "soft_limit", "xo_sum", "align_search",
                     "resample_fir", "xt32_decompose", "xt32_reconstruct",
-                    "dirac_decompose", "dirac_reconstruct"
+                    "dirac_decompose", "dirac_reconstruct",
                 ]
-            })),
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            }),
             "workspace.list" => {
                 let map = self.workspace.read().unwrap();
                 let mut items: Vec<StoredIrSummary> = map
@@ -271,18 +275,13 @@ impl DspRuntime {
             "workspace.delete_ir" => {
                 let req: DeleteIrRequest = from_json(payload)?;
                 let removed = self.workspace.write().unwrap().remove(&req.id).is_some();
-                Ok(json!({ "removed": removed }))
+                to_json(RemovedReply { removed })
             }
             "workspace.get_ir" => {
                 let req: DeleteIrRequest = from_json(payload)?;
                 let map = self.workspace.read().unwrap();
                 let ir = map.get(&req.id).ok_or_else(|| format!("unknown workspace ir_id: {:?}", req.id))?;
-                Ok(json!({
-                    "id": ir.id,
-                    "label": ir.label,
-                    "sample_rate": ir.sample_rate,
-                    "samples": ir.samples,
-                }))
+                to_json(ir)
             }
             "measurement.current" => {
                 let active = self.active_measurement.read().unwrap().clone();
@@ -291,7 +290,7 @@ impl DspRuntime {
             "log_grid" => {
                 let req: LogGridRequest = from_json(payload)?;
                 let freqs_hz = log_frequency_grid(req.start_hz, req.end_hz, req.ppo).map_err(|e| e.to_string())?;
-                Ok(json!({ "freqs_hz": freqs_hz }))
+                to_json(LogGridReply { freqs_hz })
             }
             "fft" => {
                 let req: FftRequest = from_json(payload)?;
@@ -316,21 +315,21 @@ impl DspRuntime {
                 let first_pk = first_significant_peak(&windowed, 0, 0.25).map_err(|e| e.to_string())?;
                 if let Some(out_id) = req.out_id {
                     let stored = self.store_ir_under(out_id, fs, windowed)?;
-                    Ok(json!({
-                        "ir_id": stored.id,
-                        "length": stored.length,
-                        "sample_rate": stored.sample_rate,
-                        "peak_index": pk,
-                        "interpolated_peak": interp_pk,
-                        "first_peak_index": first_pk,
+                    to_json(IrWindowReply::Stored(IrWindowStoredResponse {
+                        ir_id: stored.id,
+                        length: stored.length,
+                        sample_rate: stored.sample_rate,
+                        peak_index: pk,
+                        interpolated_peak: interp_pk,
+                        first_peak_index: first_pk,
                     }))
                 } else {
-                    to_json(IrWindowResponse {
+                    to_json(IrWindowReply::Inline(IrWindowResponse {
                         samples: windowed,
                         peak_index: pk,
                         interpolated_peak: interp_pk,
                         first_peak_index: first_pk,
-                    })
+                    }))
                 }
             }
             "fractional_delay" => {
@@ -344,11 +343,11 @@ impl DspRuntime {
                 if let Some(phase) = req.phase_deg {
                     let (mag_db, phase_deg) =
                         smooth_complex(&req.freqs_hz, &req.mag_db, &phase, req.smoothing).map_err(|e| e.to_string())?;
-                    Ok(json!({ "mag_db": mag_db, "phase_deg": phase_deg }))
+                    to_json(SmoothReply { mag_db, phase_deg: Some(phase_deg) })
                 } else {
                     let mag_db =
                         smooth_magnitude_db(&req.freqs_hz, &req.mag_db, req.smoothing).map_err(|e| e.to_string())?;
-                    Ok(json!({ "mag_db": mag_db }))
+                    to_json(SmoothReply { mag_db, phase_deg: None })
                 }
             }
             "min_phase" => {
@@ -407,7 +406,7 @@ impl DspRuntime {
                     req.weighting.unwrap_or(LevelWeighting::Flat),
                 )
                 .map_err(|e| e.to_string())?;
-                Ok(json!({ "level_db": level_db }))
+                to_json(LevelReply { level_db })
             }
             "rolloff" => {
                 let req: RolloffRequest = from_json(payload)?;
@@ -431,7 +430,7 @@ impl DspRuntime {
                     (None, None) => return Err("provide either `points` or house-curve `text`".into()),
                 };
                 let target_db = evaluate_target_curve(&pts, &req.freqs_hz).map_err(|e| e.to_string())?;
-                Ok(json!({ "points": pts, "target_db": target_db }))
+                to_json(TargetCurveReply { points: pts, target_db })
             }
             "soft_limit" => {
                 let req: SoftLimitRequest = from_json(payload)?;
@@ -443,7 +442,7 @@ impl DspRuntime {
                     req.width_octaves.unwrap_or(0.5),
                 )
                 .map_err(|e| e.to_string())?;
-                Ok(json!({ "values_db": limited }))
+                to_json(SoftLimitReply { values_db: limited })
             }
             "xo_sum" => {
                 let req: XoSumRequest = from_json(payload)?;
@@ -481,7 +480,7 @@ impl DspRuntime {
             "resample_fir" => {
                 let req: ResampleFirRequest = from_json(payload)?;
                 let samples = resample_fir(&req.samples, req.from_rate, req.to_rate);
-                Ok(json!({ "samples": samples, "rate": req.to_rate }))
+                to_json(ResampleFirReply { samples, rate: req.to_rate })
             }
             "xt32_decompose" => {
                 let req: Xt32DecomposeRequest = from_json(payload)?;
@@ -490,13 +489,13 @@ impl DspRuntime {
                 let bank = decompose_xt32_bank(&req.samples, kind, rate)?;
                 let cmd_id = if kind == BankKind::Subwoofer { "SW1" } else { "FL" };
                 let wire = WireFilter::from_bank(&bank, cmd_id, Mode::Audyssey).map_err(|e| e.to_string())?;
-                Ok(json!({
-                    "kind": req.kind,
-                    "rate": rate,
-                    "bands": bank.bands(),
-                    "flat": bank.to_flat(),
-                    "wire": wire.taps(),
-                }))
+                to_json(Xt32DecomposeReply {
+                    kind: req.kind,
+                    rate,
+                    bands: bank.bands().clone(),
+                    flat: bank.to_flat(),
+                    wire: wire.taps().to_vec(),
+                })
             }
             "xt32_reconstruct" => {
                 let req: Xt32ReconstructRequest = from_json(payload)?;
@@ -518,7 +517,7 @@ impl DspRuntime {
                     &bank,
                     [&dec[0], &dec[1], &dec[2]],
                 );
-                Ok(json!({ "samples": samples, "rate": rate }))
+                to_json(Xt32ReconstructReply { samples, rate })
             }
             "dirac_decompose" => {
                 let req: DiracDecomposeRequest = from_json(payload)?;
@@ -588,13 +587,13 @@ impl DspRuntime {
                 let req: StepResponseRequest = from_json(payload)?;
                 let (samples, _) = self.resolve_ir(req.ir, req.ir_id.as_deref(), None)?;
                 let step = step_response(&samples, req.normalize.unwrap_or(true)).map_err(|e| e.to_string())?;
-                Ok(json!({ "samples": step }))
+                to_json(SamplesReply { samples: step })
             }
             "etc" => {
                 let req: SimpleIrRequest = from_json(payload)?;
                 let (samples, _) = self.resolve_ir(req.ir, req.ir_id.as_deref(), None)?;
                 let db = etc_db(&samples).map_err(|e| e.to_string())?;
-                Ok(json!({ "etc_db": db }))
+                to_json(EtcReply { etc_db: db })
             }
             "schroeder_edc" => {
                 let req: IrWithRateRequest = from_json(payload)?;
@@ -604,12 +603,12 @@ impl DspRuntime {
             }
             "unwrap_phase" => {
                 let req: UnwrapPhaseRequest = from_json(payload)?;
-                Ok(json!({ "phase_deg": unwrap_phase_deg(&req.phase_deg) }))
+                to_json(PhaseReply { phase_deg: unwrap_phase_deg(&req.phase_deg) })
             }
             "group_delay" => {
                 let req: GroupDelayRequest = from_json(payload)?;
                 let gd = group_delay_ms(&req.freqs_hz, &req.phase_deg).map_err(|e| e.to_string())?;
-                Ok(json!({ "group_delay_ms": gd }))
+                to_json(GroupDelayReply { group_delay_ms: gd })
             }
             "csd_waterfall" => {
                 let req: WaterfallRequest = from_json(payload)?;
@@ -666,7 +665,7 @@ impl DspRuntime {
                 let req: PchipInterpRequest = from_json(payload)?;
                 let values = interpolate_pchip_log_freq(&req.freqs_hz, &req.values, &req.query_freqs_hz)
                     .map_err(|e| e.to_string())?;
-                Ok(json!({ "values": values }))
+                to_json(PchipInterpReply { values })
             }
             "excess_group_delay" => {
                 let req: ExcessGroupDelayRequest = from_json(payload)?;
@@ -687,7 +686,7 @@ impl DspRuntime {
                 let bands = req.bands_hz.unwrap_or_else(|| vec![63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0]);
                 let res = band_decay(&samples, fs, &bands, req.octave_fraction.unwrap_or(1.0))
                     .map_err(|e| e.to_string())?;
-                Ok(json!({ "bands": res }))
+                to_json(BandDecayReply { bands: res })
             }
             "coherence" => {
                 let req: CoherenceRequest = from_json(payload)?;
@@ -722,7 +721,7 @@ impl DspRuntime {
                     layers[i] = LayerDesign { taps: l.taps, bulk_delay: l.bulk_delay.unwrap_or(0) };
                 }
                 let samples = reconstruct_dirac_cell_ir(&CellDesign { layers });
-                Ok(json!({ "samples": samples }))
+                to_json(DiracReconstructReply { samples })
             }
             other => Err(format!("unknown DSP operation: {other:?}")),
         }
@@ -752,9 +751,13 @@ impl DspRuntime {
     fn finish_ir(&self, out_id: Option<String>, sample_rate: f64, samples: Vec<f64>) -> Result<Value, String> {
         if let Some(id) = out_id {
             let stored = self.store_ir_under(id, sample_rate, samples)?;
-            Ok(json!({ "ir_id": stored.id, "length": stored.length, "sample_rate": stored.sample_rate }))
+            to_json(IrOutputReply::Stored(StoredIrRefReply {
+                ir_id: stored.id,
+                length: stored.length,
+                sample_rate: stored.sample_rate,
+            }))
         } else {
-            Ok(json!({ "samples": samples }))
+            to_json(IrOutputReply::Inline(SamplesReply { samples }))
         }
     }
 
@@ -786,201 +789,375 @@ fn to_json<T: Serialize>(v: T) -> Result<Value, String> {
     serde_json::to_value(v).map_err(|e| format!("serialize result failed: {e}"))
 }
 
-#[derive(Deserialize)]
-struct PutIrRequest {
-    id: Option<String>,
-    label: Option<String>,
-    sample_rate: f64,
-    samples: Vec<f64>,
+#[derive(Serialize, ts_rs::TS)]
+pub struct ImpulseInfo {
+    pub product: String,
+    pub version: String,
+    pub sdk_api: u32,
+    pub capabilities: Vec<String>,
+    pub transport: String,
+    pub dsp_endpoints: Vec<String>,
 }
 
-#[derive(Deserialize)]
-struct DeleteIrRequest {
-    id: String,
+#[derive(Serialize, ts_rs::TS)]
+pub struct RemovedReply {
+    pub removed: bool,
 }
 
-#[derive(Deserialize)]
-struct LogGridRequest {
-    start_hz: f64,
-    end_hz: f64,
-    ppo: f64,
+#[derive(Serialize, ts_rs::TS)]
+pub struct LogGridReply {
+    pub freqs_hz: Vec<f64>,
 }
 
-#[derive(Deserialize)]
-struct FftRequest {
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
-    fft_len: Option<usize>,
-    log_grid: Option<(f64, f64, f64)>,
+#[derive(Serialize, ts_rs::TS)]
+pub struct IrWindowStoredResponse {
+    pub ir_id: String,
+    pub length: usize,
+    pub sample_rate: f64,
+    pub peak_index: usize,
+    pub interpolated_peak: f64,
+    pub first_peak_index: usize,
 }
 
-#[derive(Deserialize)]
-struct IrWindowRequest {
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
-    left_ms: f64,
-    right_ms: f64,
-    left_kind: Option<WindowKind>,
-    right_kind: Option<WindowKind>,
-    ref_index: Option<usize>,
-    out_id: Option<String>,
+#[derive(Serialize, ts_rs::TS)]
+#[serde(untagged)]
+pub enum IrWindowReply {
+    Inline(IrWindowResponse),
+    Stored(IrWindowStoredResponse),
 }
 
-#[derive(Serialize)]
-struct IrWindowResponse {
-    samples: Vec<f64>,
-    peak_index: usize,
-    interpolated_peak: f64,
-    first_peak_index: usize,
+#[derive(Serialize, ts_rs::TS)]
+pub struct SamplesReply {
+    pub samples: Vec<f64>,
 }
 
-#[derive(Deserialize)]
-struct FractionalDelayRequest {
-    samples: Option<Vec<f64>>,
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
-    delay_samples: f64,
-    out_id: Option<String>,
+#[derive(Serialize, ts_rs::TS)]
+pub struct StoredIrRefReply {
+    pub ir_id: String,
+    pub length: usize,
+    pub sample_rate: f64,
 }
 
-#[derive(Deserialize)]
-struct SmoothRequest {
-    freqs_hz: Vec<f64>,
-    mag_db: Vec<f64>,
-    phase_deg: Option<Vec<f64>>,
-    smoothing: SmoothingKind,
+#[derive(Serialize, ts_rs::TS)]
+#[serde(untagged)]
+pub enum IrOutputReply {
+    Inline(SamplesReply),
+    Stored(StoredIrRefReply),
 }
 
-#[derive(Deserialize)]
-struct MinPhaseRequest {
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
-    fft_len: Option<usize>,
-    log_grid: Option<(f64, f64, f64)>,
-    include_impulse: Option<bool>,
-}
-
-#[derive(Serialize)]
-struct MinPhaseResponse {
-    #[serde(flatten)]
-    decomposition: PhaseDecomposition,
+#[derive(Serialize, ts_rs::TS)]
+pub struct SmoothReply {
+    pub mag_db: Vec<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    min_phase_ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub phase_deg: Option<Vec<f64>>,
 }
 
-#[derive(Deserialize)]
-struct BiquadResponseRequest {
-    filters: Vec<FilterKind>,
-    freqs_hz: Vec<f64>,
-    sample_rate: f64,
+#[derive(Serialize, ts_rs::TS)]
+pub struct LevelReply {
+    pub level_db: f64,
 }
 
-#[derive(Serialize)]
-struct BiquadResponseReply {
-    sections: Vec<BiquadCoeffs>,
-    mag_db: Vec<f64>,
-    phase_deg: Vec<f64>,
+#[derive(Serialize, ts_rs::TS)]
+pub struct TargetCurveReply {
+    pub points: Vec<(f64, f64)>,
+    pub target_db: Vec<f64>,
 }
 
-#[derive(Deserialize)]
-struct CrossoverRequest {
-    shape: CrossoverShape,
-    is_highpass: bool,
-    order: usize,
-    freq_hz: f64,
-    freqs_hz: Vec<f64>,
-    sample_rate: f64,
+#[derive(Serialize, ts_rs::TS)]
+pub struct SoftLimitReply {
+    pub values_db: Vec<f64>,
 }
 
-#[derive(Deserialize)]
-struct FilterSamplesRequest {
-    samples: Option<Vec<f64>>,
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
-    sections: Vec<BiquadCoeffs>,
-    out_id: Option<String>,
+#[derive(Serialize, ts_rs::TS)]
+pub struct ResampleFirReply {
+    pub samples: Vec<f32>,
+    pub rate: u32,
 }
 
-#[derive(Deserialize)]
-struct TraceOpRequest {
-    a: ComplexCurve,
-    b: Option<ComplexCurve>,
+#[derive(Serialize, ts_rs::TS)]
+pub struct Xt32DecomposeReply {
+    pub kind: String,
+    pub rate: u32,
+    pub bands: [Vec<f32>; 4],
+    pub flat: Vec<f32>,
+    pub wire: Vec<f32>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct Xt32ReconstructReply {
+    pub samples: Vec<f32>,
+    pub rate: u32,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct DiracReconstructReply {
+    pub samples: Vec<f32>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct EtcReply {
+    pub etc_db: Vec<f64>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct PhaseReply {
+    pub phase_deg: Vec<f64>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct GroupDelayReply {
+    pub group_delay_ms: Vec<f64>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct PchipInterpReply {
+    pub values: Vec<f64>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct BandDecayReply {
+    pub bands: Vec<avrcal_dsp::diagnostics::BandDecayEntry>,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+pub struct PutIrRequest {
+    #[ts(optional)]
+    pub id: Option<String>,
+    #[ts(optional)]
+    pub label: Option<String>,
+    pub sample_rate: f64,
+    pub samples: Vec<f64>,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+pub struct DeleteIrRequest {
+    pub id: String,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+pub struct LogGridRequest {
+    pub start_hz: f64,
+    pub end_hz: f64,
+    pub ppo: f64,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+pub struct FftRequest {
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    #[ts(optional)]
+    pub fft_len: Option<usize>,
+    #[ts(optional)]
+    pub log_grid: Option<(f64, f64, f64)>,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+pub struct IrWindowRequest {
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    pub left_ms: f64,
+    pub right_ms: f64,
+    #[ts(optional)]
+    pub left_kind: Option<WindowKind>,
+    #[ts(optional)]
+    pub right_kind: Option<WindowKind>,
+    #[ts(optional)]
+    pub ref_index: Option<usize>,
+    #[ts(optional)]
+    pub out_id: Option<String>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct IrWindowResponse {
+    pub samples: Vec<f64>,
+    pub peak_index: usize,
+    pub interpolated_peak: f64,
+    pub first_peak_index: usize,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+pub struct FractionalDelayRequest {
+    #[ts(optional)]
+    pub samples: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    pub delay_samples: f64,
+    #[ts(optional)]
+    pub out_id: Option<String>,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+pub struct SmoothRequest {
+    pub freqs_hz: Vec<f64>,
+    pub mag_db: Vec<f64>,
+    #[ts(optional)]
+    pub phase_deg: Option<Vec<f64>>,
+    pub smoothing: SmoothingKind,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+pub struct MinPhaseRequest {
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    #[ts(optional)]
+    pub fft_len: Option<usize>,
+    #[ts(optional)]
+    pub log_grid: Option<(f64, f64, f64)>,
+    #[ts(optional)]
+    pub include_impulse: Option<bool>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+pub struct MinPhaseResponse {
     #[serde(flatten)]
-    op: TraceOp,
+    pub decomposition: PhaseDecomposition,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub min_phase_ir: Option<Vec<f64>>,
 }
 
-#[derive(Deserialize)]
-struct AverageRequest {
-    curves: Vec<ComplexCurve>,
-    mode: AverageMode,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct BiquadResponseRequest {
+    pub filters: Vec<FilterKind>,
+    pub freqs_hz: Vec<f64>,
+    pub sample_rate: f64,
 }
 
-#[derive(Deserialize)]
-struct LevelRequest {
-    freqs_hz: Vec<f64>,
-    mag_db: Vec<f64>,
-    low_hz: f64,
-    high_hz: f64,
-    weighting: Option<LevelWeighting>,
+#[derive(Serialize, ts_rs::TS)]
+pub struct BiquadResponseReply {
+    pub sections: Vec<BiquadCoeffs>,
+    pub mag_db: Vec<f64>,
+    pub phase_deg: Vec<f64>,
 }
 
-#[derive(Deserialize)]
-struct RolloffRequest {
-    freqs_hz: Vec<f64>,
-    mag_db: Vec<f64>,
-    ref_low_hz: f64,
-    ref_high_hz: f64,
-    search_low_hz: f64,
-    search_high_hz: f64,
-    threshold_db: f64,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct CrossoverRequest {
+    pub shape: CrossoverShape,
+    pub is_highpass: bool,
+    pub order: usize,
+    pub freq_hz: f64,
+    pub freqs_hz: Vec<f64>,
+    pub sample_rate: f64,
 }
 
-#[derive(Deserialize)]
-struct TargetCurveRequest {
-    text: Option<String>,
-    points: Option<Vec<(f64, f64)>>,
-    freqs_hz: Vec<f64>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct FilterSamplesRequest {
+    #[ts(optional)]
+    pub samples: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    pub sections: Vec<BiquadCoeffs>,
+    #[ts(optional)]
+    pub out_id: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct SoftLimitRequest {
-    freqs_hz: Vec<f64>,
-    values_db: Vec<f64>,
-    min_db: f64,
-    max_db: f64,
-    width_octaves: Option<f64>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct TraceOpRequest {
+    pub a: ComplexCurve,
+    #[ts(optional)]
+    pub b: Option<ComplexCurve>,
+    #[serde(flatten)]
+    pub op: TraceOp,
 }
 
-#[derive(Deserialize)]
-struct XoSumRequest {
-    freqs_hz: Vec<f64>,
-    speaker: ComplexCurve,
-    sub: ComplexCurve,
-    xo_hz: f64,
-    shape: Option<CrossoverShape>,
-    hp_order: Option<usize>,
-    lp_order: Option<usize>,
-    sub_delay_ms: f64,
-    invert_sub: bool,
-    sample_rate: Option<f64>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct AverageRequest {
+    pub curves: Vec<ComplexCurve>,
+    pub mode: AverageMode,
 }
 
-#[derive(Deserialize)]
-struct AlignSearchRequest {
-    freqs_hz: Vec<f64>,
-    reference: ComplexCurve,
-    candidate: ComplexCurve,
-    low_hz: f64,
-    high_hz: f64,
-    min_delay_ms: f64,
-    max_delay_ms: f64,
-    step_ms: Option<f64>,
-    allow_invert: Option<bool>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct LevelRequest {
+    pub freqs_hz: Vec<f64>,
+    pub mag_db: Vec<f64>,
+    pub low_hz: f64,
+    pub high_hz: f64,
+    #[ts(optional)]
+    pub weighting: Option<LevelWeighting>,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+pub struct RolloffRequest {
+    pub freqs_hz: Vec<f64>,
+    pub mag_db: Vec<f64>,
+    pub ref_low_hz: f64,
+    pub ref_high_hz: f64,
+    pub search_low_hz: f64,
+    pub search_high_hz: f64,
+    pub threshold_db: f64,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+pub struct TargetCurveRequest {
+    #[ts(optional)]
+    pub text: Option<String>,
+    #[ts(optional)]
+    pub points: Option<Vec<(f64, f64)>>,
+    pub freqs_hz: Vec<f64>,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+pub struct SoftLimitRequest {
+    pub freqs_hz: Vec<f64>,
+    pub values_db: Vec<f64>,
+    pub min_db: f64,
+    pub max_db: f64,
+    #[ts(optional)]
+    pub width_octaves: Option<f64>,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+pub struct XoSumRequest {
+    pub freqs_hz: Vec<f64>,
+    pub speaker: ComplexCurve,
+    pub sub: ComplexCurve,
+    pub xo_hz: f64,
+    #[ts(optional)]
+    pub shape: Option<CrossoverShape>,
+    #[ts(optional)]
+    pub hp_order: Option<usize>,
+    #[ts(optional)]
+    pub lp_order: Option<usize>,
+    pub sub_delay_ms: f64,
+    pub invert_sub: bool,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+pub struct AlignSearchRequest {
+    pub freqs_hz: Vec<f64>,
+    pub reference: ComplexCurve,
+    pub candidate: ComplexCurve,
+    pub low_hz: f64,
+    pub high_hz: f64,
+    pub min_delay_ms: f64,
+    pub max_delay_ms: f64,
+    #[ts(optional)]
+    pub step_ms: Option<f64>,
+    #[ts(optional)]
+    pub allow_invert: Option<bool>,
 }
 
 fn parse_bank_kind(kind: &str) -> Result<BankKind, String> {
@@ -991,248 +1168,341 @@ fn parse_bank_kind(kind: &str) -> Result<BankKind, String> {
     }
 }
 
-#[derive(Deserialize)]
-struct ResampleFirRequest {
-    samples: Vec<f32>,
-    from_rate: u32,
-    to_rate: u32,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct ResampleFirRequest {
+    pub samples: Vec<f32>,
+    pub from_rate: u32,
+    pub to_rate: u32,
 }
 
-#[derive(Deserialize)]
-struct Xt32DecomposeRequest {
-    samples: Vec<f32>,
-    kind: String,
-    rate: Option<u32>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct Xt32DecomposeRequest {
+    pub samples: Vec<f32>,
+    pub kind: String,
+    #[ts(optional)]
+    pub rate: Option<u32>,
 }
 
-#[derive(Deserialize)]
-struct Xt32ReconstructRequest {
-    kind: String,
-    rate: Option<u32>,
-    bands: Option<[Vec<f32>; 4]>,
-    flat: Option<Vec<f32>>,
-    wire: Option<Vec<f32>>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct Xt32ReconstructRequest {
+    pub kind: String,
+    #[ts(optional)]
+    pub rate: Option<u32>,
+    #[ts(optional)]
+    pub bands: Option<[Vec<f32>; 4]>,
+    #[ts(optional)]
+    pub flat: Option<Vec<f32>>,
+    #[ts(optional)]
+    pub wire: Option<Vec<f32>>,
 }
 
-#[derive(Deserialize)]
-struct DiracDecomposeRequest {
-    samples: Vec<f32>,
-    diagonal: Option<bool>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct DiracDecomposeRequest {
+    pub samples: Vec<f32>,
+    #[ts(optional)]
+    pub diagonal: Option<bool>,
 }
 
-#[derive(Deserialize)]
-struct DiracLayerInput {
+#[derive(Deserialize, ts_rs::TS)]
+pub struct DiracLayerInput {
     #[serde(default)]
-    taps: Vec<f32>,
-    bulk_delay: Option<u32>,
+    pub taps: Vec<f32>,
+    #[ts(optional)]
+    pub bulk_delay: Option<u32>,
 }
 
-#[derive(Deserialize)]
-struct DiracReconstructRequest {
-    layers: Vec<DiracLayerInput>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct DiracReconstructRequest {
+    pub layers: Vec<DiracLayerInput>,
 }
 
-#[derive(Deserialize)]
-struct SimpleIrRequest {
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
-    out_id: Option<String>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct SimpleIrRequest {
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    #[ts(optional)]
+    pub out_id: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct IrWithRateRequest {
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct IrWithRateRequest {
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
 }
 
-#[derive(Deserialize)]
-struct OffsetTimeZeroRequest {
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
-    new_zero_index: isize,
-    out_id: Option<String>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct OffsetTimeZeroRequest {
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    pub new_zero_index: isize,
+    #[ts(optional)]
+    pub out_id: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct AddSplOffsetRequest {
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
-    offset_db: f64,
-    out_id: Option<String>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct AddSplOffsetRequest {
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    pub offset_db: f64,
+    #[ts(optional)]
+    pub out_id: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct FdwRequest {
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
-    cycles: f64,
-    freqs_hz: Vec<f64>,
-    window_kind: Option<WindowKind>,
-    ref_index: Option<usize>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct FdwRequest {
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    pub cycles: f64,
+    pub freqs_hz: Vec<f64>,
+    #[ts(optional)]
+    pub window_kind: Option<WindowKind>,
+    #[ts(optional)]
+    pub ref_index: Option<usize>,
 }
 
-#[derive(Deserialize)]
-struct SynthesizeFirRequest {
-    freqs_hz: Vec<f64>,
-    mag_db: Vec<f64>,
-    phase_deg: Option<Vec<f64>>,
-    sample_rate: Option<f64>,
-    taps: usize,
-    mode: Option<FirPhaseMode>,
-    window: Option<WindowKind>,
-    out_id: Option<String>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct SynthesizeFirRequest {
+    pub freqs_hz: Vec<f64>,
+    pub mag_db: Vec<f64>,
+    #[ts(optional)]
+    pub phase_deg: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    pub taps: usize,
+    #[ts(optional)]
+    pub mode: Option<FirPhaseMode>,
+    #[ts(optional)]
+    pub window: Option<WindowKind>,
+    #[ts(optional)]
+    pub out_id: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct ConvolveRequest {
-    a: Option<Vec<f64>>,
-    a_id: Option<String>,
-    b: Option<Vec<f64>>,
-    b_id: Option<String>,
-    sample_rate: Option<f64>,
-    mode: Option<ConvolveMode>,
-    out_id: Option<String>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct ConvolveRequest {
+    #[ts(optional)]
+    pub a: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub a_id: Option<String>,
+    #[ts(optional)]
+    pub b: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub b_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    #[ts(optional)]
+    pub mode: Option<ConvolveMode>,
+    #[ts(optional)]
+    pub out_id: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct DeconvolveRequest {
-    signal: Option<Vec<f64>>,
-    signal_id: Option<String>,
-    reference: Option<Vec<f64>>,
-    reference_id: Option<String>,
-    sample_rate: Option<f64>,
-    reg_db: Option<f64>,
-    fft_len: Option<usize>,
-    out_id: Option<String>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct DeconvolveRequest {
+    #[ts(optional)]
+    pub signal: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub signal_id: Option<String>,
+    #[ts(optional)]
+    pub reference: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub reference_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    #[ts(optional)]
+    pub reg_db: Option<f64>,
+    #[ts(optional)]
+    pub fft_len: Option<usize>,
+    #[ts(optional)]
+    pub out_id: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct CrossCorrelateRequest {
-    a: Option<Vec<f64>>,
-    a_id: Option<String>,
-    b: Option<Vec<f64>>,
-    b_id: Option<String>,
-    sample_rate: Option<f64>,
-    max_lag_samples: Option<usize>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct CrossCorrelateRequest {
+    #[ts(optional)]
+    pub a: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub a_id: Option<String>,
+    #[ts(optional)]
+    pub b: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub b_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    #[ts(optional)]
+    pub max_lag_samples: Option<usize>,
 }
 
-#[derive(Deserialize)]
-struct StepResponseRequest {
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    normalize: Option<bool>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct StepResponseRequest {
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub normalize: Option<bool>,
 }
 
-#[derive(Deserialize)]
-struct UnwrapPhaseRequest {
-    phase_deg: Vec<f64>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct UnwrapPhaseRequest {
+    pub phase_deg: Vec<f64>,
 }
 
-#[derive(Deserialize)]
-struct GroupDelayRequest {
-    freqs_hz: Vec<f64>,
-    phase_deg: Vec<f64>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct GroupDelayRequest {
+    pub freqs_hz: Vec<f64>,
+    pub phase_deg: Vec<f64>,
 }
 
-#[derive(Deserialize)]
-struct WaterfallRequest {
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
-    slice_times_ms: Vec<f64>,
-    window_ms: Option<f64>,
-    freqs_hz: Vec<f64>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct WaterfallRequest {
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    pub slice_times_ms: Vec<f64>,
+    #[ts(optional)]
+    pub window_ms: Option<f64>,
+    pub freqs_hz: Vec<f64>,
 }
 
-#[derive(Deserialize)]
-struct ApplyCalibrationRequest {
-    freqs_hz: Vec<f64>,
-    curve: ComplexCurve,
-    cal_freqs_hz: Option<Vec<f64>>,
-    cal_db: Option<Vec<f64>>,
-    cal_phase_deg: Option<Vec<f64>>,
-    cal_text: Option<String>,
-    invert: Option<bool>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct ApplyCalibrationRequest {
+    pub freqs_hz: Vec<f64>,
+    pub curve: ComplexCurve,
+    #[ts(optional)]
+    pub cal_freqs_hz: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub cal_db: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub cal_phase_deg: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub cal_text: Option<String>,
+    #[ts(optional)]
+    pub invert: Option<bool>,
 }
 
-#[derive(Deserialize)]
-struct OptimizeBiquadsRequest {
-    freqs_hz: Vec<f64>,
-    measured_db: Vec<f64>,
-    target_db: Vec<f64>,
-    initial_filters: Vec<FilterKind>,
-    bounds: Vec<BiquadBounds>,
-    weights: Option<Vec<f64>>,
-    sample_rate: Option<f64>,
-    max_iters: Option<usize>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct OptimizeBiquadsRequest {
+    pub freqs_hz: Vec<f64>,
+    pub measured_db: Vec<f64>,
+    pub target_db: Vec<f64>,
+    pub initial_filters: Vec<FilterKind>,
+    pub bounds: Vec<BiquadBounds>,
+    #[ts(optional)]
+    pub weights: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    #[ts(optional)]
+    pub max_iters: Option<usize>,
 }
 
-#[derive(Deserialize)]
-struct PchipInterpRequest {
-    freqs_hz: Vec<f64>,
-    values: Vec<f64>,
-    query_freqs_hz: Vec<f64>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct PchipInterpRequest {
+    pub freqs_hz: Vec<f64>,
+    pub values: Vec<f64>,
+    pub query_freqs_hz: Vec<f64>,
 }
 
-#[derive(Deserialize)]
-struct ExcessGroupDelayRequest {
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
-    fft_len: Option<usize>,
-    freqs_hz: Vec<f64>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct ExcessGroupDelayRequest {
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    #[ts(optional)]
+    pub fft_len: Option<usize>,
+    pub freqs_hz: Vec<f64>,
 }
 
-#[derive(Deserialize)]
-struct WaveletSpectrogramRequest {
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
-    freqs_hz: Vec<f64>,
-    times_ms: Vec<f64>,
-    cycles: Option<f64>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct WaveletSpectrogramRequest {
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    pub freqs_hz: Vec<f64>,
+    pub times_ms: Vec<f64>,
+    #[ts(optional)]
+    pub cycles: Option<f64>,
 }
 
-#[derive(Deserialize)]
-struct BandDecayRequest {
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
-    bands_hz: Option<Vec<f64>>,
-    octave_fraction: Option<f64>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct BandDecayRequest {
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    #[ts(optional)]
+    pub bands_hz: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub octave_fraction: Option<f64>,
 }
 
-#[derive(Deserialize)]
-struct CoherenceRequest {
-    input: Option<Vec<f64>>,
-    input_id: Option<String>,
-    output: Option<Vec<f64>>,
-    output_id: Option<String>,
-    sample_rate: Option<f64>,
-    fft_len: Option<usize>,
-    hop_samples: Option<usize>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct CoherenceRequest {
+    #[ts(optional)]
+    pub input: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub input_id: Option<String>,
+    #[ts(optional)]
+    pub output: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub output_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    #[ts(optional)]
+    pub fft_len: Option<usize>,
+    #[ts(optional)]
+    pub hop_samples: Option<usize>,
 }
 
-#[derive(Deserialize)]
-struct SweepHarmonicsRequest {
-    ir: Option<Vec<f64>>,
-    ir_id: Option<String>,
-    sample_rate: Option<f64>,
-    sweep_start_hz: f64,
-    sweep_end_hz: f64,
-    sweep_duration_s: f64,
-    max_harmonic: Option<usize>,
-    freqs_hz: Vec<f64>,
+#[derive(Deserialize, ts_rs::TS)]
+pub struct SweepHarmonicsRequest {
+    #[ts(optional)]
+    pub ir: Option<Vec<f64>>,
+    #[ts(optional)]
+    pub ir_id: Option<String>,
+    #[ts(optional)]
+    pub sample_rate: Option<f64>,
+    pub sweep_start_hz: f64,
+    pub sweep_end_hz: f64,
+    pub sweep_duration_s: f64,
+    #[ts(optional)]
+    pub max_harmonic: Option<usize>,
+    pub freqs_hz: Vec<f64>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn dsp_runtime_stores_ir_and_runs_biquad_and_fft() {

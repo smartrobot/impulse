@@ -17,7 +17,7 @@ use std::time::Duration;
 pub const SDK_API_VERSION: u32 = 1;
 
 /// Supported app distribution forge / source kinds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum ForgeKind {
     #[serde(rename = "github")]
@@ -33,7 +33,7 @@ pub enum ForgeKind {
 }
 
 /// Persisted remote origin metadata on an installed app for seamless update checks.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 pub struct AppSource {
     pub forge: ForgeKind,
     /// Origin URL for forge API calls (e.g., `"https://github.com"`, `"https://codeberg.org"`).

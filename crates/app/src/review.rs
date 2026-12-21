@@ -20,7 +20,7 @@ const WF_TIMES_MS: [f64; 25] = [
     162.5, 175.0, 187.5, 200.0, 212.5, 225.0, 237.5, 250.0, 262.5, 275.0, 287.5, 300.0,
 ];
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct ReviewData {
     pub title: String,
     pub sample_rate: u32,
@@ -36,7 +36,7 @@ pub struct ReviewData {
 }
 
 /// Multi-way polarity diagnostics derived from causal band-limited onset detection.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct PolarityInfo {
     /// Confidence in the primary LF/woofer polarity call (`0.0..=1.0`).
     /// Calls below `0.35` are downgraded to `polarity = 0` (`~ Uncertain`).
@@ -55,7 +55,7 @@ pub struct PolarityInfo {
     pub rel_vs_ref: Option<f64>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct ChannelTrace {
     pub position: u32,
     pub channel: String,

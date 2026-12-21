@@ -6,14 +6,14 @@ use rustfft::num_complex::Complex64;
 use serde::{Deserialize, Serialize};
 
 /// Complex frequency-domain trace represented as magnitude (dB) + phase (deg).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct ComplexCurve {
     pub mag_db: Vec<f64>,
     pub phase_deg: Vec<f64>,
 }
 
 /// Binary and unary arithmetic operations on frequency responses.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum TraceOp {
     /// Complex sum `A + B`.
@@ -23,7 +23,10 @@ pub enum TraceOp {
     /// Complex product `A * B`.
     Mul,
     /// Regularized complex quotient `A / B` (`reg_db` floor on `|B|`).
-    Div { reg_db: Option<f64> },
+    Div {
+        #[ts(optional)]
+        reg_db: Option<f64>,
+    },
     /// Magnitude-only product `|A| * |B|` (dB addition, preserves A's phase).
     AbsMul,
     /// Magnitude-only quotient `|A| / |B|` (dB subtraction, preserves A's phase).
@@ -37,11 +40,14 @@ pub enum TraceOp {
     /// Pointwise maximum magnitude `max(A_db, B_db)`.
     Max,
     /// Regularized complex inverse `1 / A` (`b` is ignored).
-    OneOverA { reg_db: Option<f64> },
+    OneOverA {
+        #[ts(optional)]
+        reg_db: Option<f64>,
+    },
 }
 
 /// Spatial averaging mode across multiple curves on the same frequency grid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum AverageMode {
     /// Power / RMS average (phase-insensitive energy average).
@@ -59,7 +65,7 @@ pub enum AverageMode {
 }
 
 /// Frequency weighting curve for band level measurements.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum LevelWeighting {
     Flat,
@@ -279,7 +285,7 @@ pub fn weighted_level_db(
 }
 
 /// Detected speaker/subwoofer bandwidth rolloff edges.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ts_rs::TS)]
 pub struct RolloffEdges {
     pub reference_db: f64,
     pub low_hz: f64,
