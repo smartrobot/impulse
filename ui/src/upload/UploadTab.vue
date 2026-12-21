@@ -12,6 +12,8 @@ import {
   api,
   errorText,
   onUploadEvent,
+  type AudysseyChannelOptions,
+  type AudysseyCompileOptions,
   type AvrUploadStatus,
   type UploadExecutionResult,
   type UploadPackagePreview,
@@ -39,13 +41,42 @@ const pkg = ref<UploadPackagePreview | null>(null);
 const loadingFile = ref(false);
 const fileError = ref<string | null>(null);
 
-// Audyssey target options
+const CROSSOVER_OPTIONS = [40, 60, 80, 90, 100, 110, 120, 150, 200, 250];
+const LPF_OPTIONS = [80, 90, 100, 110, 120, 150, 200, 250];
+
+function fmtHz(hz: number): string {
+  if (hz >= 19950) return "20 kHz";
+  if (hz >= 1000) return `${(hz / 1000).toFixed(hz % 1000 === 0 ? 0 : 1)} kHz`;
+  return `${Math.round(hz)} Hz`;
+}
+
+interface EditableChannelRow {
+  channel: string;
+  speaker_type: string;
+  distance_m: number;
+  trim_db: number;
+  crossover_hz: number | null;
+  midrange_compensation: boolean;
+  rolloff_hz: number;
+}
+
+// Audyssey target & filter options
 const targetPreset = ref<number>(1);
+const audyHfRolloff = ref<number>(1);
+const audyPairLrHpf = ref<boolean>(true);
+const audyChannels = ref<Record<string, EditableChannelRow>>({});
+const chartRef = ref<InstanceType<typeof FilterPreviewChart> | null>(null);
+const recompiling = ref(false);
+let recompileTimer: ReturnType<typeof setTimeout> | null = null;
 const audyDynEq = ref(false);
+const audyDynEqRef = ref<number>(0);
 const audyDynVol = ref(false);
 const audyDynVolSet = ref<"L" | "M" | "H">("M");
 const audyLfc = ref(false);
+const audyLfcLevel = ref<number>(4);
 const audyApplyBass = ref(true);
+const audySubOutput = ref<"LFE" | "LFE+Main">("LFE");
+const audyLpfLfe = ref<number>(120);
 
 // Dirac target options
 const targetDiracSlot = ref<number>(0);
@@ -187,6 +218,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  if (recompileTimer) clearTimeout(recompileTimer);
   unlisten?.();
   unlisten = null;
 });
@@ -212,6 +244,110 @@ async function pickCalibrationFile() {
   await loadFile(chosen);
 }
 
+function buildAudysseyCompileOptions(): AudysseyCompileOptions {
+  const channels: Record<string, AudysseyChannelOptions> = {};
+  for (const [id, row] of Object.entries(audyChannels.value)) {
+    const isSub = id.startsWith("SW") || row.speaker_type === "E";
+    channels[id] = {
+      speaker_type: row.speaker_type,
+      distance_m: Number.isFinite(row.distance_m) ? row.distance_m : null,
+      trim_db: Number.isFinite(row.trim_db) ? row.trim_db : null,
+      crossover_hz: isSub || row.speaker_type === "L" ? null : row.crossover_hz,
+      midrange_compensation: isSub ? false : row.midrange_compensation,
+      rolloff_hz: Number.isFinite(row.rolloff_hz) && row.rolloff_hz > 20 ? row.rolloff_hz : null,
+    };
+  }
+  return {
+    hf_rolloff_type: audyHfRolloff.value,
+    pair_lr_hpf: audyPairLrHpf.value,
+    channels,
+  };
+}
+
+function populateEditableChannels(preview: UploadPackagePreview) {
+  const next: Record<string, EditableChannelRow> = {};
+  for (const ch of preview.channels) {
+    const isSub = ch.channel.startsWith("SW") || ch.speaker_type === "E";
+    next[ch.channel] = {
+      channel: ch.channel,
+      speaker_type: ch.speaker_type ?? (isSub ? "E" : "S"),
+      distance_m: ch.distance_m ?? 3.0,
+      trim_db: ch.trim_db ?? 0.0,
+      crossover_hz: isSub || ch.speaker_type === "L" ? null : (ch.crossover_hz ?? 80),
+      midrange_compensation: Boolean(ch.midrange_compensation),
+      rolloff_hz: ch.rolloff_hz ?? (isSub ? 250 : 20000),
+    };
+  }
+  audyChannels.value = next;
+}
+
+async function recompileAdyPreview() {
+  if (!pkg.value || !pkg.value.is_ady) return;
+  recompiling.value = true;
+  fileError.value = null;
+  try {
+    const updated = await api.inspectUploadFile(pkg.value.path, buildAudysseyCompileOptions());
+    pkg.value = updated;
+  } catch (e) {
+    fileError.value = errorText(e);
+  } finally {
+    recompiling.value = false;
+  }
+}
+
+function scheduleAdyRecompile(immediate = false) {
+  if (!pkg.value?.is_ady) return;
+  if (recompileTimer) clearTimeout(recompileTimer);
+  if (immediate) {
+    void recompileAdyPreview();
+  } else {
+    recompileTimer = setTimeout(() => {
+      void recompileAdyPreview();
+    }, 180);
+  }
+}
+
+function setAllMrc(enabled: boolean) {
+  for (const row of Object.values(audyChannels.value)) {
+    if (!row.channel.startsWith("SW") && row.speaker_type !== "E") {
+      row.midrange_compensation = enabled;
+    }
+  }
+  scheduleAdyRecompile(true);
+}
+
+const curtainByChannel = computed<Record<string, number>>(() => {
+  const out: Record<string, number> = {};
+  for (const [id, row] of Object.entries(audyChannels.value)) {
+    out[id] = row.rolloff_hz;
+  }
+  return out;
+});
+
+function onCurtainUpdate(channels: string[], hz: number) {
+  for (const ch of channels) {
+    const row = audyChannels.value[ch];
+    if (row) row.rolloff_hz = hz;
+  }
+}
+
+function onCurtainCommit(channels: string[], hz: number) {
+  onCurtainUpdate(channels, hz);
+  scheduleAdyRecompile(true);
+}
+
+function focusChannelOnChart(ch: string) {
+  chartRef.value?.soloChannel(ch);
+}
+
+function onSpeakerTypeChange(row: EditableChannelRow) {
+  if (row.speaker_type === "L") {
+    row.crossover_hz = null;
+  } else if (row.speaker_type === "S" && row.crossover_hz === null) {
+    row.crossover_hz = 80;
+  }
+}
+
 function applyPreview(preview: UploadPackagePreview) {
   fileError.value = null;
   uploadResult.value = null;
@@ -219,15 +355,23 @@ function applyPreview(preview: UploadPackagePreview) {
   pkg.value = preview;
   if (preview.target === "audyssey") {
     if (preview.preset === 1 || preview.preset === 2) targetPreset.value = preview.preset;
+    audyHfRolloff.value = preview.hf_rolloff_type ?? 1;
+    audyPairLrHpf.value = preview.pair_lr_hpf ?? true;
+    populateEditableChannels(preview);
     audyDynEq.value = preview.dynamic_eq;
+    audyDynEqRef.value = preview.dynamic_eq_ref_level ?? 0;
     audyDynVol.value = preview.dynamic_volume;
     audyDynVolSet.value =
       preview.dynamic_volume_setting === "L" || preview.dynamic_volume_setting === "H"
         ? preview.dynamic_volume_setting
         : "M";
     audyLfc.value = preview.lfc;
+    audyLfcLevel.value = preview.lfc_level ?? 4;
+    audySubOutput.value = preview.subwoofer_output?.toLowerCase().includes("main") ? "LFE+Main" : "LFE";
+    audyLpfLfe.value = preview.lpf_for_lfe ?? 120;
     audyApplyBass.value = Boolean(preview.subwoofer_output || preview.lpf_for_lfe);
   } else {
+    audyChannels.value = {};
     targetDiracSlot.value = preview.dirac_slot ?? 0;
     diracName.value = preview.title || "IMPULSE Calibration";
     diracDescription.value = preview.dirac_description ?? "";
@@ -291,11 +435,15 @@ async function startUpload() {
         path: pkg.value.path,
         preset: targetPreset.value,
         dynamic_eq: audyDynEq.value,
+        dynamic_eq_ref_level: audyDynEqRef.value,
         dynamic_volume: audyDynVol.value,
         dynamic_volume_setting: audyDynVolSet.value,
         lfc: audyLfc.value,
-        lfc_level: pkg.value.lfc_level,
+        lfc_level: audyLfcLevel.value,
         apply_bass_settings: audyApplyBass.value,
+        subwoofer_output: audyApplyBass.value ? audySubOutput.value : null,
+        lpf_for_lfe: audyApplyBass.value ? audyLpfLfe.value : null,
+        options: buildAudysseyCompileOptions(),
       });
     } else {
       if (!rx.selected.dirac_port) {
@@ -331,13 +479,11 @@ function resetUpload() {
   stage.value = rx.selected ? "load" : "receiver";
 }
 
-function fmtDiff(fileVal: number | null, avrVal: number | null, unit: string, decimals = 2): string {
-  if (fileVal === null) return "—";
-  const f = fileVal.toFixed(decimals);
-  if (avrVal === null) return `${f} ${unit}`;
+function fmtDelta(fileVal: number | null, avrVal: number | null, decimals = 2): string {
+  if (fileVal === null || avrVal === null) return "";
   const d = fileVal - avrVal;
-  if (Math.abs(d) < 0.05) return `${f} ${unit}`;
-  return `${f} ${unit} (${d > 0 ? "+" : ""}${d.toFixed(decimals)})`;
+  if (Math.abs(d) < 0.05) return "";
+  return `(${d > 0 ? "+" : ""}${d.toFixed(decimals)})`;
 }
 </script>
 
@@ -480,19 +626,63 @@ function fmtDiff(fileVal: number | null, avrVal: number | null, unit: string, de
             {{ issue.text }}
           </Message>
 
-          <!-- Interactive Pre-Upload Filter Frequency Response Graph -->
-          <FilterPreviewChart :freqs-hz="pkg.freqs_hz" :traces="pkg.traces" />
+          <!-- Audyssey .ady Filter Curve Options -->
+          <div v-if="pkg.target === 'audyssey' && pkg.is_ady" class="ady-toolbar" data-testid="ady-filter-options">
+            <label class="tool-group">
+              <span class="muted small">HF Roll-Off</span>
+              <select
+                v-model.number="audyHfRolloff"
+                data-testid="ady-hf-rolloff"
+                class="mini-select"
+                @change="scheduleAdyRecompile(true)"
+              >
+                <option :value="0">Flat (Off)</option>
+                <option :value="1">HF Roll-off 1</option>
+                <option :value="2">HF Roll-off 2</option>
+              </select>
+            </label>
 
-          <!-- Channel Settings Comparison Table -->
+            <label class="opt-row small">
+              <Checkbox
+                v-model="audyPairLrHpf"
+                binary
+                input-id="opt-lr-hpf"
+                data-testid="ady-pair-lr"
+                @update:model-value="scheduleAdyRecompile(true)"
+              />
+              <span>Pair L/R low-end roll-off</span>
+            </label>
+
+            <div class="tool-group">
+              <span class="muted small">Midrange Comp</span>
+              <Button label="All On" severity="secondary" size="small" outlined @click="setAllMrc(true)" />
+              <Button label="All Off" severity="secondary" size="small" outlined @click="setAllMrc(false)" />
+            </div>
+          </div>
+
+          <!-- Interactive Pre-Upload Filter Frequency Response Graph -->
+          <FilterPreviewChart
+            ref="chartRef"
+            :freqs-hz="pkg.freqs_hz"
+            :traces="pkg.traces"
+            :curtain-enabled="Boolean(pkg.target === 'audyssey' && pkg.is_ady)"
+            :curtain-by-channel="curtainByChannel"
+            @update:curtain="onCurtainUpdate"
+            @commit:curtain="onCurtainCommit"
+          />
+
+          <!-- Channel Settings Table (Editable for Audyssey) -->
           <div class="table-wrap">
             <table class="ch-table" data-testid="upload-channel-table">
               <thead>
                 <tr v-if="pkg.target === 'audyssey'">
                   <th>Channel</th>
-                  <th>Type</th>
-                  <th>Distance (vs AVR)</th>
-                  <th>Trim (vs AVR)</th>
+                  <th>Size</th>
+                  <th>Distance (m)</th>
+                  <th>Trim (dB)</th>
                   <th>Crossover</th>
+                  <th v-if="pkg.is_ady">MRC (2 kHz)</th>
+                  <th v-if="pkg.is_ady">Curtain (Hz)</th>
                   <th>Filter</th>
                 </tr>
                 <tr v-else>
@@ -505,11 +695,81 @@ function fmtDiff(fileVal: number | null, avrVal: number | null, unit: string, de
               <tbody>
                 <tr v-for="ch in pkg.channels" :key="ch.channel">
                   <td class="mono"><strong>{{ ch.channel }}</strong></td>
-                  <template v-if="pkg.target === 'audyssey'">
-                    <td>{{ ch.speaker_type === "E" ? "Sub" : ch.speaker_type === "L" ? "Large" : "Small" }}</td>
-                    <td class="mono">{{ fmtDiff(ch.distance_m, avrChannelMap.get(ch.channel)?.distance_m ?? null, "m", 2) }}</td>
-                    <td class="mono">{{ fmtDiff(ch.trim_db, avrChannelMap.get(ch.channel)?.level_db ?? null, "dB", 1) }}</td>
-                    <td class="mono">{{ ch.crossover_hz ? `${ch.crossover_hz} Hz` : "—" }}</td>
+                  <template v-if="pkg.target === 'audyssey' && audyChannels[ch.channel]">
+                    <td>
+                      <span v-if="ch.channel.startsWith('SW') || audyChannels[ch.channel].speaker_type === 'E'">Sub</span>
+                      <select
+                        v-else
+                        v-model="audyChannels[ch.channel].speaker_type"
+                        class="mini-select"
+                        :aria-label="`${ch.channel} size`"
+                        @change="onSpeakerTypeChange(audyChannels[ch.channel])"
+                      >
+                        <option value="S">Small</option>
+                        <option value="L">Large</option>
+                      </select>
+                    </td>
+                    <td class="mono">
+                      <input
+                        v-model.number="audyChannels[ch.channel].distance_m"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max="20"
+                        class="num-input"
+                        :aria-label="`${ch.channel} distance`"
+                      />
+                      <span v-if="fmtDelta(audyChannels[ch.channel].distance_m, avrChannelMap.get(ch.channel)?.distance_m ?? null, 2)" class="muted delta">
+                        {{ fmtDelta(audyChannels[ch.channel].distance_m, avrChannelMap.get(ch.channel)?.distance_m ?? null, 2) }}
+                      </span>
+                    </td>
+                    <td class="mono">
+                      <input
+                        v-model.number="audyChannels[ch.channel].trim_db"
+                        type="number"
+                        step="0.5"
+                        min="-12"
+                        max="12"
+                        class="num-input"
+                        :aria-label="`${ch.channel} trim`"
+                      />
+                      <span v-if="fmtDelta(audyChannels[ch.channel].trim_db, avrChannelMap.get(ch.channel)?.level_db ?? null, 1)" class="muted delta">
+                        {{ fmtDelta(audyChannels[ch.channel].trim_db, avrChannelMap.get(ch.channel)?.level_db ?? null, 1) }}
+                      </span>
+                    </td>
+                    <td class="mono">
+                      <select
+                        v-if="!ch.channel.startsWith('SW') && audyChannels[ch.channel].speaker_type === 'S'"
+                        v-model.number="audyChannels[ch.channel].crossover_hz"
+                        class="mini-select"
+                        :aria-label="`${ch.channel} crossover`"
+                      >
+                        <option v-for="hz in CROSSOVER_OPTIONS" :key="hz" :value="hz">{{ hz }} Hz</option>
+                      </select>
+                      <span v-else class="muted">—</span>
+                    </td>
+                    <td v-if="pkg.is_ady">
+                      <input
+                        v-if="!ch.channel.startsWith('SW') && audyChannels[ch.channel].speaker_type !== 'E'"
+                        v-model="audyChannels[ch.channel].midrange_compensation"
+                        type="checkbox"
+                        :data-testid="`mrc-${ch.channel}`"
+                        :aria-label="`${ch.channel} midrange compensation`"
+                        @change="scheduleAdyRecompile(true)"
+                      />
+                      <span v-else class="muted">—</span>
+                    </td>
+                    <td v-if="pkg.is_ady" class="mono">
+                      <button
+                        type="button"
+                        class="curtain-chip mono"
+                        :data-testid="`curtain-${ch.channel}`"
+                        :title="`Solo ${ch.channel} on graph to drag its curtain`"
+                        @click="focusChannelOnChart(ch.channel)"
+                      >
+                        {{ fmtHz(audyChannels[ch.channel].rolloff_hz) }}
+                      </button>
+                    </td>
                     <td class="mono muted">{{ ch.filter_taps }} taps{{ ch.has_flat_curve ? " (Ref + Flat)" : "" }}</td>
                   </template>
                   <template v-else>
@@ -559,32 +819,57 @@ function fmtDiff(fileVal: number | null, avrVal: number | null, unit: string, de
         </div>
 
         <div class="opt-list">
-          <label class="opt-row">
+          <div class="opt-row">
             <Checkbox v-model="audyDynEq" binary input-id="opt-dyneq" />
-            <span>Dynamic EQ</span>
-          </label>
-          <label class="opt-row">
+            <label for="opt-dyneq">Dynamic EQ</label>
+            <select
+              v-if="audyDynEq"
+              v-model.number="audyDynEqRef"
+              data-testid="audy-dyneq-ref"
+              class="mini-select"
+              aria-label="Dynamic EQ reference level offset"
+            >
+              <option :value="0">Ref Offset 0 dB</option>
+              <option :value="5">Ref Offset 5 dB</option>
+              <option :value="10">Ref Offset 10 dB</option>
+              <option :value="15">Ref Offset 15 dB</option>
+            </select>
+          </div>
+          <div class="opt-row">
             <Checkbox v-model="audyDynVol" binary input-id="opt-dynvol" />
-            <span>Dynamic Volume</span>
-            <select v-if="audyDynVol" v-model="audyDynVolSet" class="mini-select">
+            <label for="opt-dynvol">Dynamic Volume</label>
+            <select v-if="audyDynVol" v-model="audyDynVolSet" class="mini-select" aria-label="Dynamic Volume level">
               <option value="L">Light</option>
               <option value="M">Medium</option>
               <option value="H">Heavy</option>
             </select>
-          </label>
-          <label class="opt-row">
+          </div>
+          <div class="opt-row">
             <Checkbox v-model="audyLfc" binary input-id="opt-lfc" />
-            <span>Audyssey LFC (Low Frequency Containment)</span>
-          </label>
-          <label v-if="pkg.subwoofer_output || pkg.lpf_for_lfe" class="opt-row">
+            <label for="opt-lfc">Audyssey LFC (Low Frequency Containment)</label>
+            <select
+              v-if="audyLfc"
+              v-model.number="audyLfcLevel"
+              data-testid="audy-lfc-level"
+              class="mini-select"
+              aria-label="Audyssey LFC containment level"
+            >
+              <option v-for="lvl in [1, 2, 3, 4, 5, 6, 7]" :key="lvl" :value="lvl">Level {{ lvl }}</option>
+            </select>
+          </div>
+          <div class="opt-row">
             <Checkbox v-model="audyApplyBass" binary input-id="opt-bass" />
-            <span>
-              Apply bass settings from file
-              <span class="muted small">
-                ({{ [pkg.subwoofer_output, pkg.lpf_for_lfe ? `LPF ${pkg.lpf_for_lfe} Hz` : null].filter(Boolean).join(" · ") }})
-              </span>
-            </span>
-          </label>
+            <label for="opt-bass">Apply bass settings</label>
+            <template v-if="audyApplyBass">
+              <select v-model="audySubOutput" class="mini-select" aria-label="Subwoofer output mode">
+                <option value="LFE">LFE</option>
+                <option value="LFE+Main">LFE+Main</option>
+              </select>
+              <select v-model.number="audyLpfLfe" class="mini-select" aria-label="LPF for LFE">
+                <option v-for="hz in LPF_OPTIONS" :key="hz" :value="hz">LPF {{ hz }} Hz</option>
+              </select>
+            </template>
+          </div>
         </div>
       </div>
 
@@ -703,6 +988,13 @@ function fmtDiff(fileVal: number | null, avrVal: number | null, unit: string, de
         </div>
       </div>
     </div>
+
+    <Transition name="toast-fade">
+      <div v-if="recompiling" class="status-toast" role="status" aria-live="polite">
+        <i class="pi pi-spin pi-spinner" />
+        <span>Updating curves…</span>
+      </div>
+    </Transition>
   </section>
 </template>
 
@@ -832,6 +1124,74 @@ function fmtDiff(fileVal: number | null, avrVal: number | null, unit: string, de
   border-radius: 6px;
   padding: 3px 8px;
   font-size: 0.82rem;
+}
+.ady-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--imp-surface-2);
+  border: 1px solid var(--imp-border);
+}
+.tool-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.num-input {
+  width: 68px;
+  background: var(--imp-surface-2);
+  color: var(--imp-text);
+  border: 1px solid var(--imp-border);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 0.82rem;
+  font-family: inherit;
+}
+.curtain-chip {
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--imp-border);
+  background: var(--imp-surface-2);
+  color: var(--imp-gold-hi);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.curtain-chip:hover {
+  border-color: var(--imp-gold);
+}
+.delta {
+  margin-left: 5px;
+  font-size: 0.76rem;
+}
+.status-toast {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 60;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: rgba(20, 26, 38, 0.94);
+  border: 1px solid rgba(59, 140, 230, 0.5);
+  color: var(--imp-blue-hi);
+  font-size: 0.84rem;
+  font-weight: 500;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.toast-fade-enter-active,
+.toast-fade-leave-active {
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+.toast-fade-enter-from,
+.toast-fade-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
 }
 
 .success-box {

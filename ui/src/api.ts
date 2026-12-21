@@ -246,12 +246,29 @@ export interface AvrUploadStatus {
   notes: string[];
 }
 
+export interface AudysseyChannelOptions {
+  speaker_type?: string | null;
+  distance_m?: number | null;
+  trim_db?: number | null;
+  crossover_hz?: number | null;
+  midrange_compensation?: boolean | null;
+  rolloff_hz?: number | null;
+}
+
+export interface AudysseyCompileOptions {
+  hf_rolloff_type?: number | null;
+  pair_lr_hpf?: boolean | null;
+  channels?: Record<string, AudysseyChannelOptions>;
+}
+
 export interface UploadChannelPreview {
   channel: string;
   speaker_type: string | null;
   distance_m: number | null;
   trim_db: number | null;
   crossover_hz: number | null;
+  midrange_compensation?: boolean | null;
+  rolloff_hz?: number | null;
   gain_db: number | null;
   delay_ms: number | null;
   filter_taps: number;
@@ -268,6 +285,9 @@ export interface FilterCurveTrace {
 export interface UploadPackagePreview {
   path: string;
   target: "audyssey" | "dirac";
+  is_ady?: boolean;
+  hf_rolloff_type?: number;
+  pair_lr_hpf?: boolean;
   format_label: string;
   title: string;
   model: string | null;
@@ -276,6 +296,7 @@ export interface UploadPackagePreview {
   channels: UploadChannelPreview[];
   preset: number | null;
   dynamic_eq: boolean;
+  dynamic_eq_ref_level?: number;
   dynamic_volume: boolean;
   dynamic_volume_setting: string;
   lfc: boolean;
@@ -298,11 +319,15 @@ export interface AudysseyUploadRequest {
   path: string;
   preset: number | null;
   dynamic_eq: boolean;
+  dynamic_eq_ref_level?: number | null;
   dynamic_volume: boolean;
   dynamic_volume_setting: string | null;
   lfc: boolean;
   lfc_level: number | null;
   apply_bass_settings: boolean;
+  subwoofer_output?: string | null;
+  lpf_for_lfe?: number | null;
+  options?: AudysseyCompileOptions | null;
 }
 
 export interface DiracUploadRequest {
@@ -534,7 +559,8 @@ export const api = {
     diracPort: number | null = null,
     diracRestPort: number | null = null,
   ) => invoke<AvrUploadStatus>("inspect_avr_upload_status", { host, audysseyPort, diracPort, diracRestPort }),
-  inspectUploadFile: (path: string) => invoke<UploadPackagePreview>("inspect_upload_file", { path }),
+  inspectUploadFile: (path: string, options: AudysseyCompileOptions | null = null) =>
+    invoke<UploadPackagePreview>("inspect_upload_file", { path, options }),
   uploadAudyssey: (req: AudysseyUploadRequest) => invoke<UploadExecutionResult>("upload_audyssey", { req }),
   uploadDirac: (req: DiracUploadRequest) => invoke<UploadExecutionResult>("upload_dirac", { req }),
 };

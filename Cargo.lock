@@ -227,7 +227,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "avrcal-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "avrcal-audyssey",
  "avrcal-audyssey-dsp",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "avrcal-audyssey"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "avrcal-audyssey-dsp",
  "serde",
@@ -269,7 +269,7 @@ dependencies = [
 
 [[package]]
 name = "avrcal-audyssey-dsp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "interp",
  "kurbo",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "avrcal-capture"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cpal",
  "hound",
@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "avrcal-denon"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "thiserror 2.0.21",
  "tokio",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "avrcal-denon-web"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -308,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "avrcal-dirac"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bytes",
  "prost",
@@ -322,7 +322,7 @@ dependencies = [
 
 [[package]]
 name = "avrcal-dirac-filters"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "avrcal-denon",
  "avrcal-dirac",
@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "avrcal-discovery"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "roxmltree",
  "tokio",
@@ -348,7 +348,7 @@ dependencies = [
 
 [[package]]
 name = "avrcal-dsp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "realfft",
  "rustfft",
@@ -359,7 +359,7 @@ dependencies = [
 
 [[package]]
 name = "avrcal-measurement"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "hound",
  "realfft",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "avrcal-measurement-dsp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "hound",
  "realfft",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "avrcal-sources"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "avrcal-audyssey",
  "avrcal-capture",

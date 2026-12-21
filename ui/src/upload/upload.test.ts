@@ -121,6 +121,106 @@ test("loads an .impcal.json file, previews filter curves, and uploads to Audysse
   expect(useApps().postEqVerifyNonce).toBeGreaterThan(0);
 });
 
+test("edits .ady HF roll-off, midrange compensation, curtain, and Dynamic EQ ref offset", async () => {
+  handlers.inspect_upload_file = (args) => {
+    const opts = args.options as { hf_rolloff_type?: number; channels?: Record<string, { midrange_compensation?: boolean; rolloff_hz?: number }> } | null;
+    return {
+      path: "/home/me/room.ady",
+      target: "audyssey",
+      is_ady: true,
+      hf_rolloff_type: opts?.hf_rolloff_type ?? 1,
+      pair_lr_hpf: true,
+      format_label: "Audyssey (.ady)",
+      title: "Living Room ADY",
+      model: "AVR-X3800H",
+      created_by: "IMPULSE",
+      notes: null,
+      channels: [
+        {
+          channel: "FL",
+          speaker_type: "S",
+          distance_m: 4.0,
+          trim_db: -2.0,
+          crossover_hz: 80,
+          midrange_compensation: opts?.channels?.FL?.midrange_compensation ?? false,
+          rolloff_hz: opts?.channels?.FL?.rolloff_hz ?? 20000,
+          gain_db: null,
+          delay_ms: null,
+          filter_taps: 1024,
+          has_flat_curve: true,
+        },
+      ],
+      preset: 1,
+      dynamic_eq: true,
+      dynamic_eq_ref_level: 0,
+      dynamic_volume: false,
+      dynamic_volume_setting: "M",
+      lfc: true,
+      lfc_level: 4,
+      subwoofer_output: "LFE",
+      lpf_for_lfe: 120,
+      dirac_slot: null,
+      dirac_description: null,
+      dirac_filter_type: null,
+      dirac_cell_count: 0,
+      dirac_is_mimo: false,
+      freqs_hz: [20, 1000, 10000],
+      traces: [{ channel: "FL", mag_db: [0, 0, -2], phase_deg: [0, 0, 0], flat_mag_db: [0, 0, 0] }],
+      warnings: [],
+    };
+  };
+  handlers.upload_audyssey = () => ({
+    target: "audyssey",
+    summary: "Uploaded Living Room ADY",
+    filters_sent: 6,
+    verified: true,
+    details: [],
+  });
+
+  const w = mountApp({ render: () => [h(Dialog), h(UploadTab)] });
+  useReceivers().select(rx);
+  await flushPromises();
+
+  await w.get("[data-testid=pick-upload-file]").trigger("click");
+  await flushPromises();
+
+  expect(w.find("[data-testid=ady-filter-options]").exists()).toBe(true);
+  await w.get("[data-testid=ady-hf-rolloff]").setValue("2");
+  await w.get("[data-testid=mrc-FL]").setValue(true);
+  await flushPromises();
+
+  expect(
+    calls.some(
+      (c) =>
+        c.cmd === "inspect_upload_file" &&
+        (c.args.options as { hf_rolloff_type?: number })?.hf_rolloff_type === 2,
+    ),
+  ).toBe(true);
+
+  await w.get("[data-testid=goto-target]").trigger("click");
+  await flushPromises();
+  await w.get("[data-testid=audy-dyneq-ref]").setValue("10");
+  await w.get("[data-testid=audy-lfc-level]").setValue("6");
+  await w.get("[data-testid=start-upload]").trigger("click");
+  await flushPromises();
+  await w.get("[data-testid=dialog-ok]").trigger("click");
+  await flushPromises();
+
+  const up = calls.find((c) => c.cmd === "upload_audyssey");
+  expect(up?.args.req).toMatchObject({
+    dynamic_eq: true,
+    dynamic_eq_ref_level: 10,
+    lfc: true,
+    lfc_level: 6,
+    options: {
+      hf_rolloff_type: 2,
+      channels: {
+        FL: { midrange_compensation: true },
+      },
+    },
+  });
+});
+
 test("Dirac upload requires explicit overwrite confirmation on an occupied slot and uploads to empty Slot 2", async () => {
   handlers.inspect_upload_file = () => ({
     path: "/home/me/dirac.impcal.json",

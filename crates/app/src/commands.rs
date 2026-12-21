@@ -589,10 +589,15 @@ pub async fn inspect_avr_upload_status(
 }
 
 #[tauri::command]
-pub async fn inspect_upload_file(path: String) -> Result<UploadPackagePreview, String> {
-    tauri::async_runtime::spawn_blocking(move || crate::upload::inspect_upload_file(&PathBuf::from(path)))
-        .await
-        .map_err(|e| e.to_string())?
+pub async fn inspect_upload_file(
+    path: String,
+    options: Option<crate::upload::AudysseyCompileOptions>,
+) -> Result<UploadPackagePreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::upload::inspect_upload_file_with_options(&PathBuf::from(path), options.as_ref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

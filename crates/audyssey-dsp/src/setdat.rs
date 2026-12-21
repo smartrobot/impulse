@@ -33,6 +33,8 @@ pub struct ReceiverSetup {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SetdatOptions {
     pub dynamic_eq: bool,
+    /// Dynamic EQ reference level offset (`0`, `5`, `10`, or `15` dB).
+    pub dynamic_eq_ref_level: i32,
     pub dynamic_volume: bool,
     pub lfc: bool,
     pub lfc_level: i32,
@@ -44,6 +46,7 @@ impl Default for SetdatOptions {
     fn default() -> Self {
         SetdatOptions {
             dynamic_eq: false,
+            dynamic_eq_ref_level: 0,
             dynamic_volume: false,
             lfc: false,
             lfc_level: 4,
@@ -108,7 +111,7 @@ pub fn setdat_fields_from_channels(
         ("Crossover", list(&crossover)),
         ("AudyFinFlg", "\"NotFin\"".into()),
         ("AudyDynEq", b(opts.dynamic_eq)),
-        ("AudyEqRef", "0".into()),
+        ("AudyEqRef", opts.dynamic_eq_ref_level.to_string()),
         ("AudyDynVol", b(opts.dynamic_volume)),
         ("AudyDynSet", format!("\"{}\"", opts.dyn_set)),
         ("AudyMultEq", "true".into()),

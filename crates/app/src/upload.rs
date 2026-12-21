@@ -309,6 +309,10 @@ pub struct ParsedAudysseyChannel {
     pub distance_m: f32,
     pub trim_db: f32,
     pub crossover_hz: Option<u32>,
+    /// Per-channel midrange compensation (2 kHz dip) for `.ady` files.
+    pub midrange_compensation: Option<bool>,
+    /// Per-channel upper frequency correction curtain (Hz) for `.ady` files.
+    pub rolloff_hz: Option<f64>,
     /// Single-rate 48 kHz Reference ("Audy") FIR, if supplied.
     pub fir_48k: Option<Vec<f32>>,
     /// Single-rate 48 kHz Flat FIR, if supplied (falls back to `fir_48k`).
@@ -319,6 +323,9 @@ pub struct ParsedAudysseyChannel {
 
 #[derive(Debug, Clone)]
 pub struct ParsedAudysseyPackage {
+    pub is_ady: bool,
+    pub hf_rolloff_type: i64,
+    pub pair_lr_hpf: bool,
     pub format_label: String,
     pub title: String,
     pub model: Option<String>,
@@ -362,6 +369,27 @@ pub enum ParsedUploadPackage {
 // UI-facing preview types
 // =============================================================================
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AudysseyChannelOptions {
+    pub speaker_type: Option<String>,
+    pub distance_m: Option<f32>,
+    pub trim_db: Option<f32>,
+    pub crossover_hz: Option<u32>,
+    pub midrange_compensation: Option<bool>,
+    pub rolloff_hz: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AudysseyCompileOptions {
+    /// HF roll-off target curve for `.ady`: `0` (Flat), `1` (HF Roll-off 1), `2` (HF Roll-off 2).
+    pub hf_rolloff_type: Option<i64>,
+    /// Symmetric L/R natural high-pass pairing for `.ady` (default `true`).
+    pub pair_lr_hpf: Option<bool>,
+    /// Per-channel settings keyed by command ID (`FL`, `C`, `SW1`, ...).
+    #[serde(default)]
+    pub channels: HashMap<String, AudysseyChannelOptions>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct UploadChannelPreview {
     pub channel: String,
@@ -369,6 +397,8 @@ pub struct UploadChannelPreview {
     pub distance_m: Option<f32>,
     pub trim_db: Option<f32>,
     pub crossover_hz: Option<u32>,
+    pub midrange_compensation: Option<bool>,
+    pub rolloff_hz: Option<f64>,
     pub gain_db: Option<f32>,
     pub delay_ms: Option<f32>,
     pub filter_taps: usize,
@@ -388,6 +418,9 @@ pub struct UploadPackagePreview {
     pub path: String,
     /// `"audyssey"` or `"dirac"`.
     pub target: String,
+    pub is_ady: bool,
+    pub hf_rolloff_type: i64,
+    pub pair_lr_hpf: bool,
     pub format_label: String,
     pub title: String,
     pub model: Option<String>,
@@ -397,6 +430,7 @@ pub struct UploadPackagePreview {
     /// Audyssey options from file.
     pub preset: Option<u32>,
     pub dynamic_eq: bool,
+    pub dynamic_eq_ref_level: i32,
     pub dynamic_volume: bool,
     pub dynamic_volume_setting: String,
     pub lfc: bool,
@@ -423,11 +457,19 @@ pub struct AudysseyUploadRequest {
     /// Target speaker preset (`1` or `2`); `None` keeps current preset.
     pub preset: Option<u32>,
     pub dynamic_eq: bool,
+    #[serde(default)]
+    pub dynamic_eq_ref_level: Option<i32>,
     pub dynamic_volume: bool,
     pub dynamic_volume_setting: Option<String>,
     pub lfc: bool,
     pub lfc_level: Option<i32>,
     pub apply_bass_settings: bool,
+    #[serde(default)]
+    pub subwoofer_output: Option<String>,
+    #[serde(default)]
+    pub lpf_for_lfe: Option<u32>,
+    #[serde(default)]
+    pub options: Option<AudysseyCompileOptions>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -474,16 +516,31 @@ fn normalize_command_id(raw: &str) -> String {
 // =============================================================================
 
 pub fn parse_upload_file(path: &Path) -> Result<ParsedUploadPackage, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse_upload_file_with_options(path, None)
+}
+
+pub fn parse_upload_file_with_options(
+    path: &Path,
+    options: Option<&AudysseyCompileOptions>,
+) -> Result<ParsedUploadPackage, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let fallback_title = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("Calibration")
         .to_string();
-    parse_upload_json(&text, &fallback_title)
+    parse_upload_json_with_options(&text, &fallback_title, options)
 }
 
 pub fn parse_upload_json(text: &str, fallback_title: &str) -> Result<ParsedUploadPackage, String> {
+    parse_upload_json_with_options(text, fallback_title, None)
+}
+
+pub fn parse_upload_json_with_options(
+    text: &str,
+    fallback_title: &str,
+    options: Option<&AudysseyCompileOptions>,
+) -> Result<ParsedUploadPackage, String> {
     let v: Value = serde_json::from_str(text).map_err(|e| format!("invalid JSON: {e}"))?;
     let obj = v.as_object().ok_or_else(|| "calibration file root must be a JSON object".to_string())?;
 
@@ -491,12 +548,12 @@ pub fn parse_upload_json(text: &str, fallback_title: &str) -> Result<ParsedUploa
     if let Some(fmt) = obj.get("format").and_then(Value::as_str) {
         return match fmt {
             "impulse-calibration" => match obj.get("target").and_then(Value::as_str) {
-                Some("audyssey") => parse_impcal_audyssey(obj, fallback_title).map(ParsedUploadPackage::Audyssey),
+                Some("audyssey") => parse_impcal_audyssey(obj, fallback_title, options).map(ParsedUploadPackage::Audyssey),
                 Some("dirac") => parse_impcal_dirac(obj, fallback_title).map(ParsedUploadPackage::Dirac),
                 other => Err(format!("unsupported impulse-calibration target: {other:?}")),
             },
             "impulse-dirac" => parse_impcal_dirac(obj, fallback_title).map(ParsedUploadPackage::Dirac),
-            "impulse-audyssey" => parse_impcal_audyssey(obj, fallback_title).map(ParsedUploadPackage::Audyssey),
+            "impulse-audyssey" => parse_impcal_audyssey(obj, fallback_title, options).map(ParsedUploadPackage::Audyssey),
             other => Err(format!("unsupported calibration format: {other:?}")),
         };
     }
@@ -504,7 +561,7 @@ pub fn parse_upload_json(text: &str, fallback_title: &str) -> Result<ParsedUploa
     // 2. Audyssey `.ady` files (`detectedChannels` array) — compiled into
     //    Reference and Flat 48 kHz minimum-phase FIRs.
     if obj.get("detectedChannels").and_then(Value::as_array).is_some() {
-        return parse_ady_to_audyssey(text, obj, fallback_title).map(ParsedUploadPackage::Audyssey);
+        return parse_ady_to_audyssey(text, obj, fallback_title, options).map(ParsedUploadPackage::Audyssey);
     }
 
     Err("unrecognized calibration file — expected an .ady or IMPULSE .impcal.json file".into())
@@ -519,6 +576,7 @@ fn parse_ady_to_audyssey(
     raw_text: &str,
     root: &serde_json::Map<String, Value>,
     fallback_title: &str,
+    options: Option<&AudysseyCompileOptions>,
 ) -> Result<ParsedAudysseyPackage, String> {
     let ady = AdyFile::parse(raw_text).map_err(|e| e.to_string())?;
     let raw_channels = root.get("detectedChannels").and_then(Value::as_array);
@@ -555,31 +613,37 @@ fn parse_ady_to_audyssey(
 
     // Symmetric L/R pairing: pair left/right speakers to the higher natural cutoff so both
     // channels share identical low-end roll-off slope and crossover phase.
-    let hpf_by_id: HashMap<String, (f64, u32)> = prepped
-        .iter()
-        .filter_map(|p| p.hpf.map(|h| (p.command_id.clone(), h)))
-        .collect();
-    for p in &mut prepped {
-        if let Some(partner) = stereo_pair_partner(&p.command_id)
-            && let (Some((fc_a, _)), Some((fc_b, ord_b))) = (p.hpf, hpf_by_id.get(partner).copied())
-            && fc_b > fc_a
-        {
-            p.hpf = Some((fc_b, ord_b));
+    let pair_lr_hpf = options.and_then(|o| o.pair_lr_hpf).unwrap_or(true);
+    if pair_lr_hpf {
+        let hpf_by_id: HashMap<String, (f64, u32)> = prepped
+            .iter()
+            .filter_map(|p| p.hpf.map(|h| (p.command_id.clone(), h)))
+            .collect();
+        for p in &mut prepped {
+            if let Some(partner) = stereo_pair_partner(&p.command_id)
+                && let (Some((fc_a, _)), Some((fc_b, ord_b))) = (p.hpf, hpf_by_id.get(partner).copied())
+                && fc_b > fc_a
+            {
+                p.hpf = Some((fc_b, ord_b));
+            }
         }
     }
 
     // Pass 2: synthesize Reference & Flat minimum-phase FIRs for each channel.
-    let hf_rolloff_type = ady.target_curve_type.unwrap_or(1);
+    let hf_rolloff_type = options
+        .and_then(|o| o.hf_rolloff_type)
+        .unwrap_or_else(|| ady.target_curve_type.unwrap_or(1));
     let mut channels = Vec::with_capacity(prepped.len());
     for p in prepped {
         let ch = p.ch;
         let command_id = p.command_id;
         let is_sub = p.is_sub;
+        let ch_opt = options.and_then(|o| o.channels.get(&command_id));
         let raw_ch = raw_channels.and_then(|arr| arr.get(p.idx)).and_then(Value::as_object);
 
-        let speaker_type = ch
-            .custom_speaker_type
-            .as_deref()
+        let speaker_type = ch_opt
+            .and_then(|o| o.speaker_type.as_deref())
+            .or(ch.custom_speaker_type.as_deref())
             .map(|s| s.trim().to_ascii_uppercase())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| if is_sub { "E".into() } else { "S".into() });
@@ -589,13 +653,19 @@ fn parse_ady_to_audyssey(
             .and_then(|r| r.get("distance"))
             .and_then(Value::as_f64)
             .unwrap_or(3.0) as f32;
-        let distance_m = ch.custom_distance_m.unwrap_or(fallback_dist);
+        let distance_m = ch_opt
+            .and_then(|o| o.distance_m)
+            .or(ch.custom_distance_m)
+            .unwrap_or(fallback_dist);
 
         let fallback_trim = raw_ch
             .and_then(|o| o.get("trimAdjustment"))
             .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok())))
             .unwrap_or(0.0) as f32;
-        let trim_db = ch.custom_level_db.unwrap_or(fallback_trim);
+        let trim_db = ch_opt
+            .and_then(|o| o.trim_db)
+            .or(ch.custom_level_db)
+            .unwrap_or(fallback_trim);
 
         let crossover_hz = if is_sub || speaker_type == "L" {
             None
@@ -607,11 +677,27 @@ fn parse_ady_to_audyssey(
                     let n = v as u32;
                     if n > 0 && n < 40 { n * 10 } else { n }
                 });
-            Some(ch.custom_crossover_hz.or(raw_xo).unwrap_or(80))
+            Some(
+                ch_opt
+                    .and_then(|o| o.crossover_hz)
+                    .or(ch.custom_crossover_hz)
+                    .or(raw_xo)
+                    .unwrap_or(80),
+            )
         };
 
-        let rolloff_hz = ch.rolloff.filter(|&r| r.is_finite() && r > 20.0);
-        let mid_comp = ch.midrange_compensation.unwrap_or(false);
+        let rolloff_hz = ch_opt
+            .and_then(|o| o.rolloff_hz)
+            .or(ch.rolloff)
+            .filter(|&r| r.is_finite() && r > 20.0);
+        let mid_comp = if is_sub {
+            false
+        } else {
+            ch_opt
+                .and_then(|o| o.midrange_compensation)
+                .or(ch.midrange_compensation)
+                .unwrap_or(false)
+        };
 
         let fir_ref = compile_ady_channel_fir(
             &p.freqs,
@@ -640,6 +726,8 @@ fn parse_ady_to_audyssey(
             distance_m,
             trim_db,
             crossover_hz,
+            midrange_compensation: if is_sub { None } else { Some(mid_comp) },
+            rolloff_hz: Some(rolloff_hz.unwrap_or(if is_sub { 250.0 } else { 20_000.0 })),
             fir_48k: Some(fir_ref),
             fir_flat_48k: Some(fir_flat),
             xt32_wire: HashMap::new(),
@@ -657,13 +745,16 @@ fn parse_ady_to_audyssey(
         .map(str::to_string);
     let lpf_for_lfe = root.get("lpfForLFE").and_then(Value::as_u64).map(|v| v as u32);
 
-    let hf_label = match ady.target_curve_type.unwrap_or(1) {
+    let hf_label = match hf_rolloff_type {
         0 => "Flat",
         2 => "HF Roll-off 2",
         _ => "HF Roll-off 1",
     };
 
     Ok(ParsedAudysseyPackage {
+        is_ady: true,
+        hf_rolloff_type,
+        pair_lr_hpf,
         format_label: "Audyssey (.ady)".into(),
         title,
         model: ady.target_model_name,
@@ -1212,6 +1303,7 @@ fn json_f32_array(v: &Value, label: &str) -> Result<Vec<f32>, String> {
 fn parse_impcal_audyssey(
     obj: &serde_json::Map<String, Value>,
     fallback_title: &str,
+    options: Option<&AudysseyCompileOptions>,
 ) -> Result<ParsedAudysseyPackage, String> {
     let version = obj.get("version").and_then(Value::as_u64).unwrap_or(1);
     if version != 1 {
@@ -1299,12 +1391,28 @@ fn parse_impcal_audyssey(
             return Err(format!("{command_id}: provide either 'fir_48k' or 'xt32_banks'"));
         }
 
+        let ch_opt = options.and_then(|o| o.channels.get(&command_id));
+        let speaker_type = ch_opt
+            .and_then(|o| o.speaker_type.as_deref())
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(speaker_type);
+        let distance_m = ch_opt.and_then(|o| o.distance_m).unwrap_or(distance_m);
+        let trim_db = ch_opt.and_then(|o| o.trim_db).unwrap_or(trim_db);
+        let crossover_hz = if command_id.starts_with("SW") || speaker_type == "L" {
+            None
+        } else {
+            ch_opt.and_then(|o| o.crossover_hz).or(crossover_hz)
+        };
+
         channels.push(ParsedAudysseyChannel {
             command_id,
             speaker_type,
             distance_m,
             trim_db,
             crossover_hz,
+            midrange_compensation: None,
+            rolloff_hz: None,
             fir_48k,
             fir_flat_48k,
             xt32_wire,
@@ -1312,6 +1420,9 @@ fn parse_impcal_audyssey(
     }
 
     Ok(ParsedAudysseyPackage {
+        is_ady: false,
+        hf_rolloff_type: 0,
+        pair_lr_hpf: false,
         format_label: "IMPULSE Audyssey v1".into(),
         title,
         model: obj.get("model").and_then(Value::as_str).map(str::to_string),
@@ -1927,7 +2038,14 @@ pub fn stage_upload_package(
 /// Parse an `.ady` or `.impcal.json` file and compute its complete UI preview
 /// (channel settings table + 20 Hz–20 kHz filter magnitude/phase preview traces).
 pub fn inspect_upload_file(path: &Path) -> Result<UploadPackagePreview, String> {
-    let pkg = parse_upload_file(path)?;
+    inspect_upload_file_with_options(path, None)
+}
+
+pub fn inspect_upload_file_with_options(
+    path: &Path,
+    options: Option<&AudysseyCompileOptions>,
+) -> Result<UploadPackagePreview, String> {
+    let pkg = parse_upload_file_with_options(path, options)?;
     let freqs_hz = log_grid(PREVIEW_MIN_HZ, PREVIEW_MAX_HZ, PREVIEW_POINTS);
     let path_str = path.display().to_string();
 
@@ -1974,6 +2092,8 @@ pub fn inspect_upload_file(path: &Path) -> Result<UploadPackagePreview, String> 
                     distance_m: Some(ch.distance_m),
                     trim_db: Some(ch.trim_db),
                     crossover_hz: ch.crossover_hz,
+                    midrange_compensation: ch.midrange_compensation,
+                    rolloff_hz: ch.rolloff_hz,
                     gain_db: None,
                     delay_ms: None,
                     filter_taps: ch.fir_48k.as_ref().map(Vec::len).unwrap_or_else(|| kind.wire_len()),
@@ -1984,6 +2104,9 @@ pub fn inspect_upload_file(path: &Path) -> Result<UploadPackagePreview, String> 
             Ok(UploadPackagePreview {
                 path: path_str,
                 target: "audyssey".into(),
+                is_ady: audy.is_ady,
+                hf_rolloff_type: audy.hf_rolloff_type,
+                pair_lr_hpf: audy.pair_lr_hpf,
                 format_label: audy.format_label,
                 title: audy.title,
                 model: audy.model,
@@ -1992,6 +2115,7 @@ pub fn inspect_upload_file(path: &Path) -> Result<UploadPackagePreview, String> 
                 channels: ch_previews,
                 preset: audy.preset,
                 dynamic_eq: audy.dynamic_eq,
+                dynamic_eq_ref_level: audy.dynamic_eq_ref_level,
                 dynamic_volume: audy.dynamic_volume,
                 dynamic_volume_setting: audy.dynamic_volume_setting.to_string(),
                 lfc: audy.lfc,
@@ -2025,6 +2149,8 @@ pub fn inspect_upload_file(path: &Path) -> Result<UploadPackagePreview, String> 
                     distance_m: None,
                     trim_db: None,
                     crossover_hz: None,
+                    midrange_compensation: None,
+                    rolloff_hz: None,
                     gain_db: dirac.design.input_gain_delay.get(i).map(|g| g.gain_db),
                     delay_ms: dirac.design.input_gain_delay.get(i).map(|g| g.delay_ms),
                     filter_taps: fir.len(),
@@ -2035,6 +2161,9 @@ pub fn inspect_upload_file(path: &Path) -> Result<UploadPackagePreview, String> 
             Ok(UploadPackagePreview {
                 path: path_str,
                 target: "dirac".into(),
+                is_ady: false,
+                hf_rolloff_type: 0,
+                pair_lr_hpf: false,
                 format_label: dirac.format_label,
                 title: dirac.title,
                 model: None,
@@ -2043,6 +2172,7 @@ pub fn inspect_upload_file(path: &Path) -> Result<UploadPackagePreview, String> 
                 channels: ch_previews,
                 preset: None,
                 dynamic_eq: false,
+                dynamic_eq_ref_level: 0,
                 dynamic_volume: false,
                 dynamic_volume_setting: "M".into(),
                 lfc: false,
@@ -2159,7 +2289,7 @@ pub async fn execute_audyssey_upload(
     on_event: &mut (dyn FnMut(UploadEvent) + Send),
 ) -> Result<UploadExecutionResult, String> {
     let ip: IpAddr = req.host.trim().parse().map_err(|_| format!("{:?} is not an IP address", req.host))?;
-    let pkg = match parse_upload_file(Path::new(&req.path))? {
+    let pkg = match parse_upload_file_with_options(Path::new(&req.path), req.options.as_ref())? {
         ParsedUploadPackage::Audyssey(p) => p,
         ParsedUploadPackage::Dirac(_) => return Err("selected file is a Dirac package, not Audyssey".into()),
     };
@@ -2234,6 +2364,7 @@ pub async fn execute_audyssey_upload(
         .unwrap_or(pkg.dynamic_volume_setting);
     let setdat_opts = SetdatOptions {
         dynamic_eq: req.dynamic_eq,
+        dynamic_eq_ref_level: req.dynamic_eq_ref_level.unwrap_or(pkg.dynamic_eq_ref_level),
         dynamic_volume: req.dynamic_volume,
         lfc: req.lfc,
         lfc_level: req.lfc_level.unwrap_or(pkg.lfc_level),
@@ -2266,7 +2397,8 @@ pub async fn execute_audyssey_upload(
     if req.apply_bass_settings {
         let mut web = DenonWeb::new(ip);
         web.timeout = Duration::from_secs(3);
-        if let Some(sub_out) = &pkg.subwoofer_output {
+        let sub_out = req.subwoofer_output.as_deref().or(pkg.subwoofer_output.as_deref());
+        if let Some(sub_out) = sub_out {
             let mode = if sub_out.to_ascii_lowercase().contains("main") {
                 SubwooferMode::LfePlusMain
             } else {
@@ -2276,7 +2408,8 @@ pub async fn execute_audyssey_upload(
                 details.push(format!("Subwoofer mode set to {sub_out}"));
             }
         }
-        if let Some(lpf) = pkg.lpf_for_lfe
+        let lpf = req.lpf_for_lfe.or(pkg.lpf_for_lfe);
+        if let Some(lpf) = lpf
             && web.set_lpf_for_lfe(lpf).await.is_ok()
         {
             details.push(format!("LPF for LFE set to {lpf} Hz"));
@@ -2616,11 +2749,15 @@ mod tests {
                 path: pkg_path.display().to_string(),
                 preset: None,
                 dynamic_eq: false,
+                dynamic_eq_ref_level: Some(0),
                 dynamic_volume: false,
                 dynamic_volume_setting: Some("M".into()),
                 lfc: false,
                 lfc_level: Some(4),
                 apply_bass_settings: false,
+                subwoofer_output: None,
+                lpf_for_lfe: None,
+                options: None,
             },
             &mut |e| events.push(e),
         )
@@ -2727,9 +2864,48 @@ mod tests {
         assert!((hf2[1] - (-5.0)).abs() < 1e-6 && (hf2[2] - (-12.0)).abs() < 1e-6);
         assert_eq!(eval_clean_hf_rolloff_spline(0, &[10_000.0, 20_000.0]), vec![0.0, 0.0]);
 
+        // Verify AudysseyCompileOptions apply HFRO2, MRC (2 kHz dip), curtain, crossover, trim & distance.
+        let mut ch_opts = HashMap::new();
+        ch_opts.insert(
+            "FL".into(),
+            AudysseyChannelOptions {
+                speaker_type: Some("S".into()),
+                distance_m: Some(4.25),
+                trim_db: Some(-4.5),
+                crossover_hz: Some(100),
+                midrange_compensation: Some(true),
+                rolloff_hz: Some(20_000.0),
+            },
+        );
+        let compile_opts = AudysseyCompileOptions {
+            hf_rolloff_type: Some(2),
+            pair_lr_hpf: Some(true),
+            channels: ch_opts,
+        };
+        let ParsedUploadPackage::Audyssey(edited) =
+            parse_upload_json_with_options(&text, "fallback", Some(&compile_opts)).unwrap()
+        else {
+            panic!("expected Audyssey package");
+        };
+        assert_eq!(edited.hf_rolloff_type, 2);
+        let fl_ed = &edited.channels[0];
+        assert_eq!(fl_ed.crossover_hz, Some(100));
+        assert!((fl_ed.distance_m - 4.25).abs() < 1e-4);
+        assert!((fl_ed.trim_db - (-4.5)).abs() < 1e-4);
+        assert_eq!(fl_ed.midrange_compensation, Some(true));
+        let (ed_mags, _) = fir_fr_preview(fl_ed.fir_48k.as_ref().unwrap(), fs, &[1000.0, 2000.0, 10_000.0]);
+        assert!(ed_mags[1] < -1.2, "expected ~-2 dB MRC dip at 2 kHz, got {:.2} dB", ed_mags[1]);
+        assert!(ed_mags[2] < -4.0, "expected HFRO2 ~-5 dB at 10 kHz, got {:.2} dB", ed_mags[2]);
+
         // Verify the compiled .ady builds a complete Audyssey XT32 wire upload plan cleanly.
         let rx = ReceiverSetup { amp_assign: "Zone2".into(), assign_bin: "0102".into(), sw_setup: None };
-        let plan = build_audyssey_upload_plan(&pkg, &rx, &SetdatOptions::default()).unwrap();
+        let plan = build_audyssey_upload_plan(
+            &pkg,
+            &rx,
+            &SetdatOptions { dynamic_eq: true, dynamic_eq_ref_level: 10, ..Default::default() },
+        )
+        .unwrap();
+        assert!(plan.setdat.iter().any(|(k, v)| k == "AudyEqRef" && v == "10"));
         assert_eq!(plan.filters.len(), 6); // 1 channel × 3 rates × 2 curves
         assert_eq!(plan.display.len(), 2);
 
