@@ -10,8 +10,6 @@ import {
   type AppEntry,
   type AppPermission,
   type AppUpdateInfo,
-  type LibraryMeasurementEntry,
-  type MeasurementRole,
 } from "../api";
 import { attachAppBridge, notifyMeasurementLoaded } from "./bridge";
 import { useApps } from "../stores/apps";
@@ -23,20 +21,11 @@ const PERMISSION_OPTIONS: { key: AppPermission; label: string }[] = [
   { key: "avr:write", label: "AVR Write" },
 ];
 
-const ROLE_OPTIONS: { value: MeasurementRole; label: string }[] = [
-  { value: "raw", label: "Raw (Pre-EQ)" },
-  { value: "validation", label: "Validation (Post-EQ)" },
-  { value: "reference", label: "Reference" },
-  { value: "custom", label: "Custom" },
-  { value: "unknown", label: "Unclassified" },
-];
-
 const appsStore = useApps();
 
 const apps = ref<AppEntry[]>([]);
 const updatesById = ref<Record<string, AppUpdateInfo>>({});
 const checkingUpdates = ref(false);
-const libraryMeasurements = ref<LibraryMeasurementEntry[]>([]);
 const activeApp = ref<AppEntry | null>(null);
 const frameRef = ref<HTMLIFrameElement | null>(null);
 const iframeKey = ref(0);
@@ -48,73 +37,10 @@ const error = ref<string | null>(null);
 const notice = ref<string | null>(null);
 let detachBridge: (() => void) | null = null;
 
-async function loadLibrary() {
-  try {
-    libraryMeasurements.value = await api.listLibraryMeasurements();
-  } catch {
-    libraryMeasurements.value = [];
-  }
-}
-
 async function load() {
   error.value = null;
   try {
     apps.value = await api.listApps();
-  } catch (e) {
-    error.value = errorText(e);
-  }
-  await loadLibrary();
-}
-
-async function importMeasurementFolder() {
-  error.value = null;
-  notice.value = null;
-  try {
-    const chosen = await openDialog({ directory: true, multiple: false });
-    if (!chosen || Array.isArray(chosen)) return;
-    busy.value = true;
-    const entry = await api.importMeasurementDir(chosen);
-    await loadLibrary();
-    notice.value = `Imported measurement "${entry.label}" into library.`;
-  } catch (e) {
-    error.value = errorText(e);
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function loadMeasurementToWorkspace(entry: LibraryMeasurementEntry) {
-  error.value = null;
-  notice.value = null;
-  try {
-    const meta = await api.loadLibraryMeasurement(entry.id);
-    appsStore.activeMeasurement = meta;
-    if (frameRef.value) {
-      notifyMeasurementLoaded(frameRef.value, meta);
-    }
-    notice.value = `Loaded "${entry.label}" (${entry.role}) into workspace.`;
-  } catch (e) {
-    error.value = errorText(e);
-  }
-}
-
-async function setMeasurementRole(entry: LibraryMeasurementEntry, role: MeasurementRole) {
-  error.value = null;
-  try {
-    const updated = await api.updateMeasurementMeta(entry.id, { role });
-    libraryMeasurements.value = libraryMeasurements.value.map((m) => (m.id === updated.id ? updated : m));
-  } catch (e) {
-    error.value = errorText(e);
-  }
-}
-
-async function deleteLibraryMeasurement(entry: LibraryMeasurementEntry) {
-  error.value = null;
-  notice.value = null;
-  try {
-    await api.deleteLibraryMeasurement(entry.id);
-    await loadLibrary();
-    notice.value = `Removed measurement "${entry.label}".`;
   } catch (e) {
     error.value = errorText(e);
   }
@@ -509,51 +435,6 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </section>
-
-      <section class="card section">
-        <div class="header-row">
-          <div>
-            <h3>Measurement Library</h3>
-            <p class="muted subtitle">
-              Captures are automatically saved here and available to apps with the Measurements permission.
-            </p>
-          </div>
-          <div class="app-actions">
-            <Button label="Import Folder" severity="secondary" size="small" :disabled="busy" @click="importMeasurementFolder" />
-            <Button label="Refresh" severity="secondary" size="small" :disabled="busy" @click="loadLibrary" />
-          </div>
-        </div>
-
-        <p v-if="!libraryMeasurements.length" class="muted app-desc">
-          No saved measurements in the library yet. Run a capture or click Import Folder.
-        </p>
-        <div v-else class="app-grid">
-          <div v-for="m in libraryMeasurements" :key="m.id" class="app-card">
-            <div class="app-card-head">
-              <strong>{{ m.label }}</strong>
-              <span class="kind-tag mono">{{ m.role }}</span>
-            </div>
-            <div class="muted mono app-meta">
-              {{ m.positions.length }} pos · {{ m.channels.join(", ") }} · {{ (m.sample_rate / 1000).toFixed(0) }} kHz
-            </div>
-            <div v-if="m.created" class="muted mono app-meta">{{ m.created }}</div>
-            <div class="library-controls">
-              <select
-                class="role-select"
-                :value="m.role"
-                aria-label="Measurement role"
-                @change="setMeasurementRole(m, ($event.target as HTMLSelectElement).value as MeasurementRole)"
-              >
-                <option v-for="opt in ROLE_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-              </select>
-            </div>
-            <div class="app-actions">
-              <Button label="Load to Workspace" size="small" @click="loadMeasurementToWorkspace(m)" />
-              <Button label="Remove" severity="danger" text size="small" @click="deleteLibraryMeasurement(m)" />
-            </div>
-          </div>
-        </div>
-      </section>
     </div>
   </div>
 </template>
@@ -709,18 +590,5 @@ onBeforeUnmount(() => {
   border: 1px solid var(--imp-border);
   border-radius: 10px;
   background: #0f131a;
-}
-.library-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.role-select {
-  background: var(--imp-surface);
-  color: var(--imp-text);
-  border: 1px solid var(--imp-border);
-  border-radius: 6px;
-  padding: 4px 8px;
-  font-size: 0.78rem;
 }
 </style>

@@ -11,9 +11,9 @@ beforeEach(() => {
   handlers.list_apps = () => [];
 });
 
-test("the app opens on the Measure tab and shows Upload and Apps tabs", async () => {
+test("the app opens on the Measure tab and shows Library, Upload, and Apps tabs", async () => {
   const w = mountApp(App);
   await flushPromises();
-  expect(w.findAll("[role=tab]").map((t) => t.text())).toEqual(["Measure", "Upload", "Apps"]);
+  expect(w.findAll("[role=tab]").map((t) => t.text())).toEqual(["Measure", "Library", "Upload", "Apps"]);
   expect(w.text()).not.toContain("Design");
 });

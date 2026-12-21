@@ -9,6 +9,7 @@ import Dialog from "./dialog/Dialog.vue";
 import ImpulseLogo from "./components/ImpulseLogo.vue";
 import SplashScreen from "./components/SplashScreen.vue";
 import MeasureTab from "./measure/MeasureTab.vue";
+import LibraryTab from "./library/LibraryTab.vue";
 import UploadTab from "./upload/UploadTab.vue";
 import AppsTab from "./apps/AppsTab.vue";
 import { api, onUploadStaged, type AppEntry } from "./api";
@@ -17,9 +18,10 @@ import { useApps } from "./stores/apps";
 import { simState } from "./previewMock";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 
-// One tab per top-level area: Measure, Upload, and Apps.
+// One tab per top-level area: Measure, Library, Upload, and Apps.
 const tabs = [
   { id: "measure", label: "Measure" },
+  { id: "library", label: "Library" },
   { id: "upload", label: "Upload" },
   { id: "apps", label: "Apps" },
 ] as const;
@@ -121,6 +123,7 @@ onBeforeUnmount(() => {
       </TabList>
       <TabPanels>
         <TabPanel value="measure"><MeasureTab /></TabPanel>
+        <TabPanel value="library"><LibraryTab /></TabPanel>
         <TabPanel value="upload"><UploadTab /></TabPanel>
         <TabPanel value="apps"><AppsTab /></TabPanel>
       </TabPanels>

@@ -5,7 +5,7 @@ import { computed, ref } from "vue";
 import { api, type ActiveMeasurementMeta, type AppEntry, type UploadPackagePreview } from "../api";
 
 export const useApps = defineStore("apps", () => {
-  const activeTab = ref<"measure" | "upload" | "apps">("measure");
+  const activeTab = ref<"measure" | "library" | "upload" | "apps">("measure");
   const apps = ref<AppEntry[]>([]);
   const activeMeasurement = ref<ActiveMeasurementMeta | null>(null);
   const launchRequest = ref<{ appId: string; nonce: number } | null>(null);
