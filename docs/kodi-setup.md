@@ -92,6 +92,6 @@ Still inside **Settings → System → Audio**:
 | Symptom | Fix |
 |---|---|
 | **IMPULSE cannot connect to Kodi** | Verify **Allow remote control via HTTP** is on, confirm Kodi's IP and port (`8080`), and ensure both devices are on the same LAN/VLAN. |
-| **Kodi starts playing but stays silent / times out** | Check your computer's firewall — Kodi fetches the sweep over HTTP from IMPULSE on a local ephemeral port. Allow IMPULSE through Windows Defender Firewall / Linux `ufw` on your private network. |
+| **Kodi starts playing but stays silent / times out** | Check your computer's firewall — Kodi streams the sweep over your local network from IMPULSE. Allow IMPULSE through Windows Defender Firewall / Linux `ufw` on your private network. |
 | **Atmos height speakers play out of bed speakers or fall back to PCM** | Enable **Expert** mode in Kodi Audio settings, turn on **Allow passthrough** and **Dolby TrueHD capable receiver**, disable Android's **Dolby Audio Processing**, and make sure Kodi is plugged directly into the AVR (not TV ARC). |
 | **Sweeps are very quiet even with AVR turned up** | Press `+` in Kodi (or check the Kodi volume bar) to verify Kodi's internal volume is at `100%` (`0.0 dB`). |

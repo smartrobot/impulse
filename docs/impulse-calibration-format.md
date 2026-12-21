@@ -17,7 +17,7 @@ Custom or third-party formats can be supported via hosted IMPULSE Apps using `im
   "target": "audyssey",
   "title": "Living Room Reference",
   "model": "Denon AVR-X3800H",
-  "created_by": "My Python DSP Notebook",
+  "created_by": "My Calibration App",
   "notes": "48 kHz minimum-phase room correction + +4 dB bass shelf",
   "options": {
     "preset": 2,

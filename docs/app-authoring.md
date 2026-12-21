@@ -28,7 +28,7 @@ TypeScript bindings live in [`sdk/`](../sdk/).
 
 1. Put an `index.html` and `impulse-app.json` in a folder (for Vite/React/Vue/Svelte apps, run `vite build --watch` into `dist/` and put `impulse-app.json` in `public/`).
 2. In Impulse's **Apps** tab, click **Link Folder** (or paste the folder path into the install box).
-3. Impulse serves files straight from disk with `Cache-Control: no-store` — edit your code and click **Reload**.
+3. Impulse serves files straight from disk — edit your code and click **Reload**.
 4. Removing a linked app only removes Impulse's metadata; it never touches your source folder.
 
 ---
@@ -63,7 +63,7 @@ Place `impulse-app.json` at the root of your bundle:
 
 ## 3. Publishing & Seamless Updates (Multi-Forge)
 
-Users install your app by pasting your repository URL into Impulse's **Apps** tab. Impulse resolves the latest release, verifies SHA-256 when published, and checks for updates using conditional ETags (`If-None-Match`):
+Users install your app by pasting your repository URL into Impulse's **Apps** tab. Impulse resolves the latest release, verifies SHA-256 when published, and checks for updates:
 
 | Platform | User pastes | API used |
 | --- | --- | --- |

@@ -27,7 +27,7 @@ IMPULSE is a cross-platform desktop application for **Windows**, **macOS**, and 
 - **Three Measurement Modes:**
   - **Receiver's Audyssey Mic:** Multi-position capture (`1 / 3 / 6 / 8` points) with a live `75 dB` subwoofer level-matching gauge.
   - **USB / XLR Measurement Mic + AVR Sweeps:** Measure with a calibrated microphone (0°/90° calibration files supported) using the receiver's built-in sweep generator, with automatic level calibration and clock-drift correction.
-  - **USB / XLR Measurement Mic + HDMI (Kodi / CoreELEC):** Play multi-channel LPCM (`2.0 / 5.1 / 7.1`) and bundled **Dolby TrueHD Atmos** sweeps through Kodi on CoreELEC, Android TV, Windows, or Linux — supports both **Raw Room Calibration** (automatic EQ/crossover bypass & restore) and untouched **Post-EQ Verification**. See the [Kodi & CoreELEC Setup Guide](docs/kodi-setup.md).
+  - **USB / XLR Measurement Mic + HDMI (Kodi / CoreELEC):** Play multi-channel LPCM (`2.0 / 5.1 / 7.1`) and **Dolby TrueHD Atmos** sweeps through Kodi on CoreELEC, Android TV, Windows, or Linux — supports both **Raw Room Calibration** (automatic EQ/crossover bypass & restore) and **Post-EQ Verification**. See the [Kodi & CoreELEC Setup Guide](docs/kodi-setup.md).
 - **Flexible Exports:** Saves every session as `manifest.json` + 32-bit float WAV impulse responses, with optional **NumPy (`.npz`)**, **WAV**, **raw PCM**, **frequency-response `.txt`**, and **`.ady`** exports.
 
 <p align="center">
@@ -82,7 +82,7 @@ Inspect, compare, and upload calibrations directly to your receiver over the net
 ### 4. Sandboxed Calibration Apps Toolkit
 Run custom room-calibration and analysis web apps right inside IMPULSE:
 
-- Install apps from **GitHub**, **GitLab**, **Forgejo / Gitea / Codeberg** (including self-hosted instances), static `impulse-release.json` feeds, local `.html` / `.zip` files, or live-linked developer folders — with SemVer update checks, SHA-256 verification, and `min_impulse_version` compatibility gates.
+- Install apps from **GitHub**, **GitLab**, **Forgejo / Gitea / Codeberg**, static `impulse-release.json` feeds, local `.html` / `.zip` files, or linked local folders — with update checks and SHA-256 verification.
 - Per-app permissions (`dsp`, `measurements`, `files`, `avr:read`, `avr:write`) with interactive in-app prompts and isolated per-app storage.
 - Apps can read and write Impulse's **Measurement Library** (`raw` / `validation` / `reference` sets) and **Calibration Library**, call Impulse's built-in DSP engine (`window.impulse.dsp`), and send finished filters straight to the **Upload** tab (`impulse.upload.stage(...)`).
 
@@ -117,7 +117,7 @@ cd ui && npm ci && npm test -- --run && npm run build
 
 ### Run Locally
 ```bash
-# Build UI and launch desktop app (embedded assets)
+# Build UI and launch desktop app
 cd ui && npm ci && npm run build
 cd .. && cargo run -p avrcal-app --features custom-protocol
 
@@ -126,7 +126,6 @@ cd crates/app && cargo tauri dev
 ```
 
 ### Build Release Installers
-All bundled Dolby TrueHD Atmos sweep clips (`crates/app/resources/atmos-clips/`) are packaged automatically into the installer:
 ```bash
 npx @tauri-apps/cli build --config crates/app/tauri.conf.json
 ```
