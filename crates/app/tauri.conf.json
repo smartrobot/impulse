@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Impulse",
+  "version": "0.1.0",
+  "identifier": "org.impulse.app",
+  "build": {
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../../ui/dist",
+    "beforeDevCommand": { "script": "npm run dev", "cwd": "../../ui" },
+    "beforeBuildCommand": { "script": "npm run build", "cwd": "../../ui" }
+  },
+  "app": {
+    "windows": [{
+      "label": "main",
+      "title": "Impulse",
+      "width": 1100,
+      "height": 760,
+      "theme": "Dark",
+      "backgroundColor": "#0A0A0B",
+      "additionalBrowserArgs": "--disable-direct-composition",
+      "visible": false
+    }],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "resources": ["resources/atmos-clips/*"]
+  }
+}

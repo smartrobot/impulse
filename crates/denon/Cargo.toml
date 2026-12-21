@@ -1,0 +1,11 @@
+[package]
+name = "avrcal-denon"
+description = "Denon/Marantz telnet control (port 23): raw commands and verified master volume"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio.workspace = true
+thiserror.workspace = true

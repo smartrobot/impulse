@@ -1,0 +1,221 @@
+{
+  "format": "Dolby Atmos Master Fileset (DAMF v0.5.1, 20ch: 7.1 bed + 12 static objects)",
+  "sample_rate": 48000,
+  "sweep": {
+    "start_freq": 10.0,
+    "end_freq": 22000.0,
+    "length": 240000,
+    "silence": 46720,
+    "stride": 286720,
+    "lead_in_clip_frames": 320,
+    "main_level_dbfs": -12.0,
+    "lfe_level_dbfs": -22.0
+  },
+  "clips": [
+    {
+      "code": "silence",
+      "frames": 46080,
+      "gain_db": 0.0
+    },
+    {
+      "code": "FL",
+      "kind": "bed",
+      "bed_channel": "L",
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "FR",
+      "kind": "bed",
+      "bed_channel": "R",
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "C",
+      "kind": "bed",
+      "bed_channel": "C",
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "LFE",
+      "kind": "bed",
+      "bed_channel": "LFE",
+      "frames": 240640,
+      "gain_db": -22.0
+    },
+    {
+      "code": "SLA",
+      "kind": "bed",
+      "bed_channel": "Lss",
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "SRA",
+      "kind": "bed",
+      "bed_channel": "Rss",
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "SBL",
+      "kind": "bed",
+      "bed_channel": "Lrs",
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "SBR",
+      "kind": "bed",
+      "bed_channel": "Rrs",
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "FWL",
+      "kind": "object",
+      "object_id": 10,
+      "coords": [
+        -1.0,
+        0.677419,
+        0.0
+      ],
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "FWR",
+      "kind": "object",
+      "object_id": 11,
+      "coords": [
+        1.0,
+        0.677419,
+        0.0
+      ],
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "FHL",
+      "kind": "object",
+      "object_id": 12,
+      "coords": [
+        -1.0,
+        1.0,
+        1.0
+      ],
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "FHR",
+      "kind": "object",
+      "object_id": 13,
+      "coords": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "TFL",
+      "kind": "object",
+      "object_id": 14,
+      "coords": [
+        -1.0,
+        0.5,
+        1.0
+      ],
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "TFR",
+      "kind": "object",
+      "object_id": 15,
+      "coords": [
+        1.0,
+        0.5,
+        1.0
+      ],
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "TML",
+      "kind": "object",
+      "object_id": 16,
+      "coords": [
+        -1.0,
+        0.0,
+        1.0
+      ],
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "TMR",
+      "kind": "object",
+      "object_id": 17,
+      "coords": [
+        1.0,
+        0.0,
+        1.0
+      ],
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "TRL",
+      "kind": "object",
+      "object_id": 18,
+      "coords": [
+        -1.0,
+        -0.5,
+        1.0
+      ],
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "TRR",
+      "kind": "object",
+      "object_id": 19,
+      "coords": [
+        1.0,
+        -0.5,
+        1.0
+      ],
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "RHL",
+      "kind": "object",
+      "object_id": 20,
+      "coords": [
+        -1.0,
+        -1.0,
+        1.0
+      ],
+      "frames": 240640,
+      "gain_db": -12.0
+    },
+    {
+      "code": "RHR",
+      "kind": "object",
+      "object_id": 21,
+      "coords": [
+        1.0,
+        -1.0,
+        1.0
+      ],
+      "frames": 240640,
+      "gain_db": -12.0
+    }
+  ]
+}

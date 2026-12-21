@@ -1,0 +1,440 @@
+//! Multichannel 48 kHz 24-bit `WAVEFORMATEXTENSIBLE` log-sweep WAV generator
+//! for lossless HDMI PCM playback through CoreELEC / Kodi.
+//!
+//! Every layout appends a repeat of Front Left as the final slot so
+//! `avrcal-measurement-dsp` can lock CoreELEC's HDMI clock to the USB
+//! microphone's clock and slice every channel onto one sample-accurate grid.
+
+use avrcal_measurement_dsp::SweepInfo;
+use avrcal_measurement_dsp::timing::exponential_sweep;
+use serde::{Deserialize, Serialize};
+use std::f64::consts::PI;
+
+/// Sample rate of the generated multichannel sweep WAV (Hz).
+pub const SAMPLE_RATE: u32 = 48_000;
+/// Leading silence (2.0 s) so the AVR finishes HDMI PCM lock before FL begins.
+pub const LEAD_SILENCE_FRAMES: usize = 96_000;
+/// Trailing silence (1.0 s) after the repeat slot's gap for room decay.
+pub const TAIL_SILENCE_FRAMES: usize = 48_000;
+/// Half-Hann fade-in/out length on each sweep (5 ms at 48 kHz).
+pub const FADE_FRAMES: usize = 240;
+
+pub const MIN_SWEEP_LEVEL_DBFS: f64 = -40.0;
+pub const MAX_SWEEP_LEVEL_DBFS: f64 = -3.0;
+pub const MIN_LFE_OFFSET_DB: f64 = -24.0;
+pub const MAX_LFE_OFFSET_DB: f64 = 0.0;
+
+/// Speaker layout for the multichannel PCM stream sent over HDMI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Layout {
+    #[serde(rename = "2.0")]
+    Stereo,
+    #[serde(rename = "5.1")]
+    Surround51,
+    #[serde(rename = "7.1")]
+    Surround71,
+}
+
+impl Layout {
+    /// Number of interleaved PCM channels in the WAV file.
+    pub fn channels(self) -> u16 {
+        match self {
+            Self::Stereo => 2,
+            Self::Surround51 => 6,
+            Self::Surround71 => 8,
+        }
+    }
+
+    /// `dwChannelMask` for `WAVEFORMATEXTENSIBLE` (SMPTE / Kodi ActiveAE order).
+    pub fn channel_mask(self) -> u32 {
+        match self {
+            // FL | FR
+            Self::Stereo => 0x0000_0003,
+            // FL | FR | FC | LFE | SL | SR (5.1 side, standard SMPTE/HDMI 5.1)
+            Self::Surround51 => 0x0000_060F,
+            // FL | FR | FC | LFE | BL | BR | SL | SR
+            Self::Surround71 => 0x0000_063F,
+        }
+    }
+
+    /// Emission order: `(wav_channel_index, dirac_speaker_name, is_lfe)`.
+    /// Names match `receiver_sweep::set::channel_code` so the resulting
+    /// `MeasurementSet` uses standard channel codes (`FL`, `C`, `FR`, `SRA`,
+    /// `SLA`, `SBL`, `SBR`, `SW1`).
+    pub fn speakers(self) -> &'static [(usize, &'static str, bool)] {
+        match self {
+            Self::Stereo => &[
+                (0, "Front Left", false),
+                (1, "Front Right", false),
+            ],
+            Self::Surround51 => &[
+                (0, "Front Left", false),
+                (2, "Center", false),
+                (1, "Front Right", false),
+                (5, "Surround Right", false),
+                (4, "Surround Left", false),
+                (3, "Subwoofer 1", true),
+            ],
+            Self::Surround71 => &[
+                (0, "Front Left", false),
+                (2, "Center", false),
+                (1, "Front Right", false),
+                (7, "Surround Right", false),
+                (5, "Surround Back Right", false),
+                (4, "Surround Back Left", false),
+                (6, "Surround Left", false),
+                (3, "Subwoofer 1", true),
+            ],
+        }
+    }
+
+    /// Channel codes (`FL`, `C`, ...) in emission order.
+    pub fn channel_codes(self) -> Vec<String> {
+        self.speakers()
+            .iter()
+            .filter_map(|(_, name, _)| crate::receiver_sweep::set::channel_code(name))
+            .collect()
+    }
+}
+
+/// Default log-sweep parameters: 10 Hz – 22 kHz, 5.0 s sweep + 1.0 s gap at 48 kHz.
+pub fn default_sweep_info() -> SweepInfo {
+    SweepInfo {
+        samplerate: SAMPLE_RATE as f64,
+        start_freq: 10.0,
+        end_freq: 22_000.0,
+        length: 240_000,
+        silence: 48_000,
+    }
+}
+
+/// Fast level-check probe sweep parameters: 10 Hz – 22 kHz, 1.5 s sweep + 1.5 s gap
+/// (3.0 s stride so Kodi/HDMI buffering jitter up to 2.85 s is always captured cleanly).
+pub fn level_probe_sweep_info() -> SweepInfo {
+    SweepInfo {
+        samplerate: SAMPLE_RATE as f64,
+        start_freq: 10.0,
+        end_freq: 22_000.0,
+        length: 72_000,
+        silence: 72_000,
+    }
+}
+
+/// Validate digital sweep levels before generating the WAV.
+pub fn check_levels(sweep_level_dbfs: f64, lfe_offset_db: f64) -> Result<(), String> {
+    if !sweep_level_dbfs.is_finite() || !(MIN_SWEEP_LEVEL_DBFS..=MAX_SWEEP_LEVEL_DBFS).contains(&sweep_level_dbfs) {
+        return Err(format!(
+            "sweep level {sweep_level_dbfs} dBFS: must be {MIN_SWEEP_LEVEL_DBFS}..{MAX_SWEEP_LEVEL_DBFS} dBFS"
+        ));
+    }
+    if !lfe_offset_db.is_finite() || !(MIN_LFE_OFFSET_DB..=MAX_LFE_OFFSET_DB).contains(&lfe_offset_db) {
+        return Err(format!(
+            "LFE offset {lfe_offset_db} dB: must be {MIN_LFE_OFFSET_DB}..{MAX_LFE_OFFSET_DB} dB"
+        ));
+    }
+    Ok(())
+}
+
+/// The generated multichannel sweep media (WAV or Atmos MKA) and the exact schedule needed for analysis.
+#[derive(Debug, Clone)]
+pub struct SweepPlan {
+    pub wav_bytes: Vec<u8>,
+    /// File name served to Kodi (e.g. `"sweep.wav"` or `"sweep.mka"`).
+    pub media_filename: String,
+    /// HTTP `Content-Type` header (e.g. `"audio/wav"` or `"audio/x-matroska"`).
+    pub content_type: String,
+    pub layout: Layout,
+    pub sweep: SweepInfo,
+    pub lead_silence_frames: usize,
+    pub total_frames: usize,
+    /// Speaker names in emission order (without the final repeat slot).
+    pub speakers: Vec<String>,
+    /// All slot names including `"Front Left repeat"`.
+    pub slot_names: Vec<String>,
+    /// Digital gain applied to each speaker in the WAV, `(speaker_index, dB)`.
+    /// Passed as `CaptureInput::stimulus_gains_db` so analysis restores every
+    /// IR to true 0 dBFS digital-input reference scale.
+    pub stimulus_gains_db: Vec<(i32, f64)>,
+}
+
+impl SweepPlan {
+    pub fn duration_seconds(&self) -> f64 {
+        self.total_frames as f64 / SAMPLE_RATE as f64
+    }
+
+    /// Which slot is playing at `elapsed_seconds` from frame 0 of the WAV.
+    pub fn slot_at_seconds(&self, elapsed_seconds: f64) -> Option<(usize, &str)> {
+        let lead = self.lead_silence_frames as f64 / SAMPLE_RATE as f64;
+        if elapsed_seconds < lead {
+            return None;
+        }
+        let stride = self.sweep.slot_stride_seconds();
+        let idx = ((elapsed_seconds - lead) / stride).floor() as usize;
+        self.slot_names.get(idx).map(|n| (idx, n.as_str()))
+    }
+}
+
+/// Build the multichannel 48 kHz 24-bit `WAVEFORMATEXTENSIBLE` sweep WAV.
+pub fn build_sweep_wav(
+    layout: Layout,
+    sweep: SweepInfo,
+    sweep_level_dbfs: f64,
+    lfe_offset_db: f64,
+) -> Result<SweepPlan, String> {
+    build_sweep_wav_with_gains(layout, sweep, sweep_level_dbfs, lfe_offset_db, &[])
+}
+
+/// Same as [`build_sweep_wav`], applying optional per-speaker digital trims
+/// `(speaker_index, dB)` (from auto level check, e.g. turning down a hot sub).
+pub fn build_sweep_wav_with_gains(
+    layout: Layout,
+    sweep: SweepInfo,
+    sweep_level_dbfs: f64,
+    lfe_offset_db: f64,
+    extra_gains_db: &[(i32, f64)],
+) -> Result<SweepPlan, String> {
+    build_sweep_wav_full(layout, sweep, sweep_level_dbfs, lfe_offset_db, extra_gains_db, LEAD_SILENCE_FRAMES, TAIL_SILENCE_FRAMES)
+}
+
+/// Same as [`build_sweep_wav`], with explicit leading/trailing silence (handy in tests).
+pub fn build_sweep_wav_with_silence(
+    layout: Layout,
+    sweep: SweepInfo,
+    sweep_level_dbfs: f64,
+    lfe_offset_db: f64,
+    lead_silence_frames: usize,
+    tail_silence_frames: usize,
+) -> Result<SweepPlan, String> {
+    build_sweep_wav_full(layout, sweep, sweep_level_dbfs, lfe_offset_db, &[], lead_silence_frames, tail_silence_frames)
+}
+
+/// Build a fast level-check probe WAV containing only Center (if present, else
+/// Front Left) plus Subwoofer 1 (if present) — no full-room sweep and no repeat slot.
+///
+/// Returns `(plan, real_speaker_indices)` where `real_speaker_indices[slot]` is
+/// that speaker's index in `layout.speakers()`, so computed trims apply to the
+/// right channel in the full measurement sweep.
+pub fn build_level_probe_wav(
+    layout: Layout,
+    sweep_level_dbfs: f64,
+    lfe_offset_db: f64,
+    extra_gains_db: &[(i32, f64)],
+) -> Result<(SweepPlan, Vec<usize>), String> {
+    check_levels(sweep_level_dbfs, lfe_offset_db)?;
+    let sweep = level_probe_sweep_info();
+    let mut base = exponential_sweep(&sweep, SAMPLE_RATE).map_err(|e| e.to_string())?;
+    let fade = FADE_FRAMES.min(base.len() / 4);
+    apply_hann_fades(&mut base, fade);
+
+    let spk = layout.speakers();
+    let main_real_idx = spk.iter().position(|(_, name, _)| *name == "Center").unwrap_or(0);
+    let sub_real_idx = spk.iter().position(|(_, _, is_lfe)| *is_lfe);
+    let mut real_indices = vec![main_real_idx];
+    if let Some(si) = sub_real_idx {
+        real_indices.push(si);
+    }
+
+    let lead_silence_frames = 72_000usize; // 1.5 s for HDMI PCM lock
+    let tail_silence_frames = if real_indices.len() == 1 { 48_000usize } else { 24_000usize };
+    let stride = (sweep.length + sweep.silence) as usize;
+    let total_frames = lead_silence_frames + real_indices.len() * stride + tail_silence_frames;
+    let n_ch = layout.channels() as usize;
+    let bytes_per_sample = 3usize;
+    let data_bytes = total_frames
+        .checked_mul(n_ch)
+        .and_then(|v| v.checked_mul(bytes_per_sample))
+        .ok_or("WAV size overflow")?;
+    let data_size_u32 = u32::try_from(data_bytes).map_err(|_| "WAV exceeds 4 GiB RIFF limit")?;
+
+    let header_len = 68usize;
+    let mut buf = vec![0u8; header_len + data_bytes];
+    write_wav_extensible_header(&mut buf[..header_len], layout.channels(), SAMPLE_RATE, layout.channel_mask(), data_size_u32);
+
+    let pcm = &mut buf[header_len..];
+    let frame_stride_bytes = n_ch * bytes_per_sample;
+    let mut speakers = Vec::with_capacity(real_indices.len());
+    let mut slot_names = Vec::with_capacity(real_indices.len());
+    let mut stimulus_gains_db = Vec::with_capacity(real_indices.len());
+
+    let extra_for = |real_idx: usize| -> f64 {
+        extra_gains_db.iter().find(|(k, _)| *k == real_idx as i32).map_or(0.0, |(_, g)| *g)
+    };
+
+    for (probe_slot, &real_idx) in real_indices.iter().enumerate() {
+        let (wav_ch, name, is_lfe) = spk[real_idx];
+        let base_db = if is_lfe { sweep_level_dbfs + lfe_offset_db } else { sweep_level_dbfs };
+        let gain_db = (base_db + extra_for(real_idx)).min(MAX_SWEEP_LEVEL_DBFS);
+        let scale = 10f64.powf(gain_db / 20.0);
+        let start_frame = lead_silence_frames + probe_slot * stride;
+        write_channel_sweep(pcm, frame_stride_bytes, wav_ch, start_frame, &base, scale);
+        speakers.push(name.to_string());
+        slot_names.push(name.to_string());
+        stimulus_gains_db.push((probe_slot as i32, gain_db));
+    }
+
+    let plan = SweepPlan {
+        wav_bytes: buf,
+        media_filename: "level_probe.wav".into(),
+        content_type: "audio/wav".into(),
+        layout,
+        sweep,
+        lead_silence_frames,
+        total_frames,
+        speakers,
+        slot_names,
+        stimulus_gains_db,
+    };
+    Ok((plan, real_indices))
+}
+
+fn build_sweep_wav_full(
+    layout: Layout,
+    sweep: SweepInfo,
+    sweep_level_dbfs: f64,
+    lfe_offset_db: f64,
+    extra_gains_db: &[(i32, f64)],
+    lead_silence_frames: usize,
+    tail_silence_frames: usize,
+) -> Result<SweepPlan, String> {
+    check_levels(sweep_level_dbfs, lfe_offset_db)?;
+    if (sweep.samplerate - SAMPLE_RATE as f64).abs() > 1e-6 {
+        return Err(format!("CoreELEC sweep requires {SAMPLE_RATE} Hz, got {}", sweep.samplerate));
+    }
+    let mut base = exponential_sweep(&sweep, SAMPLE_RATE).map_err(|e| e.to_string())?;
+    let fade = FADE_FRAMES.min(base.len() / 4);
+    apply_hann_fades(&mut base, fade);
+
+    let spk = layout.speakers();
+    let stride = (sweep.length + sweep.silence) as usize;
+    let slots = spk.len() + 1; // +1 for Front Left repeat
+    let total_frames = lead_silence_frames + slots * stride + tail_silence_frames;
+    let n_ch = layout.channels() as usize;
+    let bytes_per_sample = 3usize; // 24-bit PCM
+    let data_bytes = total_frames
+        .checked_mul(n_ch)
+        .and_then(|v| v.checked_mul(bytes_per_sample))
+        .ok_or("WAV size overflow")?;
+    let data_size_u32 = u32::try_from(data_bytes).map_err(|_| "WAV exceeds 4 GiB RIFF limit")?;
+
+    // Standard WAVEFORMATEXTENSIBLE header: 12 (RIFF) + 48 (fmt chunk) + 8 (data hdr) = 68 bytes.
+    let header_len = 68usize;
+    let mut buf = vec![0u8; header_len + data_bytes];
+    write_wav_extensible_header(&mut buf[..header_len], layout.channels(), SAMPLE_RATE, layout.channel_mask(), data_size_u32);
+
+    let pcm = &mut buf[header_len..];
+    let frame_stride_bytes = n_ch * bytes_per_sample;
+    let mut speakers = Vec::with_capacity(spk.len());
+    let mut slot_names = Vec::with_capacity(slots);
+    let mut stimulus_gains_db = Vec::with_capacity(spk.len());
+
+    let extra_for = |slot_idx: usize| -> f64 {
+        extra_gains_db.iter().find(|(k, _)| *k == slot_idx as i32).map_or(0.0, |(_, g)| *g)
+    };
+
+    // Emit each configured speaker.
+    for (slot_idx, &(wav_ch, name, is_lfe)) in spk.iter().enumerate() {
+        let base_db = if is_lfe { sweep_level_dbfs + lfe_offset_db } else { sweep_level_dbfs };
+        let gain_db = (base_db + extra_for(slot_idx)).min(MAX_SWEEP_LEVEL_DBFS);
+        let scale = 10f64.powf(gain_db / 20.0);
+        let start_frame = lead_silence_frames + slot_idx * stride;
+        write_channel_sweep(pcm, frame_stride_bytes, wav_ch, start_frame, &base, scale);
+        speakers.push(name.to_string());
+        slot_names.push(name.to_string());
+        stimulus_gains_db.push((slot_idx as i32, gain_db));
+    }
+
+    // Final slot: repeat of speaker 0 (Front Left) at its exact gain.
+    let (fl_ch, fl_name, fl_is_lfe) = spk[0];
+    let fl_base_db = if fl_is_lfe { sweep_level_dbfs + lfe_offset_db } else { sweep_level_dbfs };
+    let fl_gain_db = (fl_base_db + extra_for(0)).min(MAX_SWEEP_LEVEL_DBFS);
+    let fl_scale = 10f64.powf(fl_gain_db / 20.0);
+    let repeat_start = lead_silence_frames + spk.len() * stride;
+    write_channel_sweep(pcm, frame_stride_bytes, fl_ch, repeat_start, &base, fl_scale);
+    slot_names.push(format!("{fl_name} repeat"));
+
+    Ok(SweepPlan {
+        wav_bytes: buf,
+        media_filename: "sweep.wav".into(),
+        content_type: "audio/wav".into(),
+        layout,
+        sweep,
+        lead_silence_frames,
+        total_frames,
+        speakers,
+        slot_names,
+        stimulus_gains_db,
+    })
+}
+
+fn apply_hann_fades(samples: &mut [f64], fade: usize) {
+    if fade == 0 || samples.len() < fade * 2 {
+        return;
+    }
+    let n = samples.len();
+    for i in 0..fade {
+        let w = 0.5 * (1.0 - (PI * i as f64 / fade as f64).cos());
+        samples[i] *= w;
+        samples[n - 1 - i] *= w;
+    }
+}
+
+fn write_channel_sweep(
+    pcm: &mut [u8],
+    frame_stride_bytes: usize,
+    wav_ch: usize,
+    start_frame: usize,
+    sweep: &[f64],
+    scale: f64,
+) {
+    let ch_offset = wav_ch * 3;
+    const MAX_I24: f64 = 8_388_607.0; // 2^23 - 1
+    for (i, &s) in sweep.iter().enumerate() {
+        let v = (s * scale).clamp(-1.0, 1.0);
+        let q = (v * MAX_I24).round() as i32;
+        let q = q.clamp(-8_388_608, 8_388_607);
+        let b = q.to_le_bytes();
+        let off = (start_frame + i) * frame_stride_bytes + ch_offset;
+        pcm[off] = b[0];
+        pcm[off + 1] = b[1];
+        pcm[off + 2] = b[2];
+    }
+}
+
+/// Write a 68-byte RIFF `WAVEFORMATEXTENSIBLE` 24-bit PCM header.
+fn write_wav_extensible_header(out: &mut [u8], channels: u16, sample_rate: u32, channel_mask: u32, data_size: u32) {
+    debug_assert_eq!(out.len(), 68);
+    let block_align: u16 = channels * 3;
+    let byte_rate: u32 = sample_rate * block_align as u32;
+    let riff_size: u32 = 4 + 48 + 8 + data_size; // "WAVE" + fmt chunk (8+40) + data header (8) + data
+
+    // RIFF header
+    out[0..4].copy_from_slice(b"RIFF");
+    out[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    out[8..12].copy_from_slice(b"WAVE");
+
+    // fmt chunk (40 bytes payload -> total 48 bytes)
+    out[12..16].copy_from_slice(b"fmt ");
+    out[16..20].copy_from_slice(&40u32.to_le_bytes());
+    out[20..22].copy_from_slice(&0xFFFEu16.to_le_bytes()); // WAVE_FORMAT_EXTENSIBLE
+    out[22..24].copy_from_slice(&channels.to_le_bytes());
+    out[24..28].copy_from_slice(&sample_rate.to_le_bytes());
+    out[28..32].copy_from_slice(&byte_rate.to_le_bytes());
+    out[32..34].copy_from_slice(&block_align.to_le_bytes());
+    out[34..36].copy_from_slice(&24u16.to_le_bytes()); // wBitsPerSample
+    out[36..38].copy_from_slice(&22u16.to_le_bytes()); // cbSize
+    out[38..40].copy_from_slice(&24u16.to_le_bytes()); // wValidBitsPerSample
+    out[40..44].copy_from_slice(&channel_mask.to_le_bytes());
+    // KSDATAFORMAT_SUBTYPE_PCM = {00000001-0000-0010-8000-00aa00389b71}
+    const KSDATAFORMAT_SUBTYPE_PCM: [u8; 16] = [
+        0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00,
+        0x10, 0x00,
+        0x80, 0x00,
+        0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+    ];
+    out[44..60].copy_from_slice(&KSDATAFORMAT_SUBTYPE_PCM);
+
+    // data chunk header
+    out[60..64].copy_from_slice(b"data");
+    out[64..68].copy_from_slice(&data_size.to_le_bytes());
+}

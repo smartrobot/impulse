@@ -1,0 +1,17 @@
+[package]
+name = "avrcal-dirac"
+description = "Typed DiracIO (dio.endpoint.EndpointDevice) gRPC client"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+prost.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+bytes = "1"
+serde_json.workspace = true
+thiserror.workspace = true

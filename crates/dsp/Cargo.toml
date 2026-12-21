@@ -1,0 +1,13 @@
+[package]
+name = "avrcal-dsp"
+description = "Receiver-agnostic acoustic DSP primitives in f64: FFT, log-frequency grids, IR windowing, fractional/var/psy smoothing, minimum/excess phase, biquads/PEQ/crossovers, trace arithmetic, target curves, and delay/polarity alignment"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+rustfft = "6.4.1"
+realfft = "3.5.1"

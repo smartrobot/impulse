@@ -1,0 +1,18 @@
+[package]
+name = "avrcal-capture"
+description = "Measurement-microphone recording with sample-integrity checks (WASAPI on Windows; a synthetic backend for tests)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+hound = "3.5.1"
+
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.28"
+
+[target.'cfg(not(windows))'.dependencies]
+cpal = "0.18"

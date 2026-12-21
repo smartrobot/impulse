@@ -1,0 +1,17 @@
+[package]
+name = "avrcal-measurement-dsp"
+description = "Measurement DSP primitives: exponential sweep and inverse, deconvolution, repeated-reference clock fit and resampling, slot timing, impulse-response windowing"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hound = "3.5.1"
+rustfft = "6.4.1"
+realfft = "3.5.1"
+rubato = "5.1.1"
+sci-rs = "0.4.1"

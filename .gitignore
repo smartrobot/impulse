@@ -1,0 +1,12 @@
+/target
+/target-windows
+/dist
+/sessions
+/logs
+/ui/node_modules
+/ui/dist
+/crates/app/gen
+*.so
+*.dll
+*.exe
+*.DS_Store

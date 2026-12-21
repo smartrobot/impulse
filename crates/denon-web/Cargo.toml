@@ -1,0 +1,12 @@
+[package]
+name = "avrcal-denon-web"
+description = "Denon/Marantz Web Setup HTTP/XML protocol (port 11080): speakers, distances, levels, crossovers, bass, Audyssey, Dirac, and option controls"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio.workspace = true
+thiserror.workspace = true
+serde.workspace = true

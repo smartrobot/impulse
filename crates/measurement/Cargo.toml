@@ -1,0 +1,18 @@
+[package]
+name = "avrcal-measurement"
+description = "Measurement sets shared by USB measurement mic and Audyssey-mic flows, mic calibration, and exporters"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+thiserror.workspace = true
+hound = "3.5.1"
+realfft = "3.5.1"
+zip = { version = "9.10", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"

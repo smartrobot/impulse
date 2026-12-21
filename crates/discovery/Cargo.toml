@@ -1,0 +1,11 @@
+[package]
+name = "avrcal-discovery"
+description = "SSDP/UPnP discovery of a receiver's DiracIO, Dirac REST and Audyssey endpoints"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio.workspace = true
+roxmltree = "0.21"

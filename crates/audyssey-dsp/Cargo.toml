@@ -1,0 +1,15 @@
+[package]
+name = "avrcal-audyssey-dsp"
+description = "Audyssey MultEQ XT32 filter bank layout, wire encoding, settings/display builders, and DSP primitives"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+realfft = "3"
+kurbo = "0.13"
+interp = "2"
+# float_roundtrip: correctly rounded decimal -> f64 parsing.
+serde_json = { workspace = true, features = ["float_roundtrip"] }

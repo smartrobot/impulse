@@ -1,0 +1,36 @@
+[package]
+name = "avrcal-sources"
+description = "Measurement sources over the primitives: the receiver's Audyssey mic, and the receiver's sweep with a USB mic; the avrcal-measure CLI"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+avrcal-audyssey = { path = "../audyssey" }
+avrcal-capture = { path = "../capture" }
+avrcal-denon = { path = "../denon" }
+avrcal-denon-web = { path = "../denon-web" }
+avrcal-dirac = { path = "../dirac" }
+avrcal-discovery = { path = "../discovery" }
+avrcal-measurement = { path = "../measurement" }
+avrcal-measurement-dsp = { path = "../measurement-dsp" }
+tokio = { workspace = true, features = ["signal"] }
+tokio-stream.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+hound = "3.5.1"
+clap = { version = "4.6", features = ["derive"] }
+
+[features]
+# A fake Audyssey receiver (TCP) for tests of code built on audyssey_mic.
+fake = []
+
+[dev-dependencies]
+avrcal-sources = { path = ".", features = ["fake"] }
+tonic = "0.14"
+tonic-prost = "0.14"
+prost = "0.14"
+http = "1"
+tower-service = "0.3"

@@ -1,0 +1,51 @@
+[package]
+name = "avrcal-app"
+description = "Desktop app: the measurement walkthrough over avrcal-sources"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+default-run = "impulse"
+
+[lib]
+name = "avrcal_app"
+
+[[bin]]
+name = "impulse"
+path = "src/main.rs"
+
+[dependencies]
+avrcal-audyssey = { path = "../audyssey" }
+avrcal-audyssey-dsp = { path = "../audyssey-dsp" }
+avrcal-capture = { path = "../capture" }
+avrcal-denon = { path = "../denon" }
+avrcal-denon-web = { path = "../denon-web" }
+avrcal-dirac = { path = "../dirac" }
+avrcal-dirac-filters = { path = "../dirac-filters" }
+avrcal-discovery = { path = "../discovery" }
+avrcal-dsp = { path = "../dsp" }
+avrcal-measurement = { path = "../measurement" }
+avrcal-sources = { path = "../sources" }
+base64 = "0.22"
+realfft = "3.5.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "charset"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
+
+[features]
+# Embed the built ui/dist instead of loading the dev server (release builds;
+# `cargo tauri build` turns this on, a plain cargo build must ask for it).
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dev-dependencies]
+avrcal-sources = { path = "../sources", features = ["fake"] }
+tempfile = "3"
