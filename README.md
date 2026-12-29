@@ -5,7 +5,7 @@
 <h1 align="center">IMPULSE</h1>
 
 <p align="center">
-  <strong>Open-source room acoustics measurement, calibration app host, and direct AVR filter uploader for Denon &amp; Marantz receivers.</strong>
+  <strong>Open-source room acoustics measurement, external DSP routing, calibration app host, and direct AVR filter uploader.</strong>
 </p>
 
 <p align="center">
@@ -23,11 +23,15 @@ IMPULSE is a cross-platform desktop application for **Windows**, **macOS**, and 
 ## Features
 
 ### 1. Guided Multi-Position Room Measurement
-- **Automatic Receiver Discovery:** Finds Denon and Marantz AVRs on your network and reads your active speaker layout automatically.
+- **Multi-Brand Receiver Discovery:** Discovers **Denon**, **Marantz**, **Onkyo**, **Integra**, **Pioneer**, **Yamaha**, **Anthem**, **NAD**, and **Arcam** AVRs on your local network, or lets you pick any manual speaker layout (`2.0` through `9.1.6` Atmos) for HDMI sweeps.
+- **External MiniDSP Support:** Connect one or more network-attached MiniDSP units (`minidsp-rs` HTTP server) to map AVR inputs to individual subwoofer or active multi-way outputs:
+  - Automatic per-output solo sweeps merged onto one time-aligned measurement grid.
+  - Per-output MiniDSP Master Volume level matching with automatic restore.
+  - Choice of **Keep MiniDSP filters** (measure active preset as-is) or **Bypass MiniDSP filters** on a selectable spare preset with per-stage controls (Input EQ, Crossovers, Compressors & Limiters) and automatic preset restore.
 - **Three Measurement Modes:**
   - **Receiver's Audyssey Mic:** Multi-position capture (`1 / 3 / 6 / 8` points) with a live `75 dB` subwoofer level-matching gauge.
   - **USB / XLR Measurement Mic + AVR Sweeps:** Measure with a calibrated microphone (0°/90° calibration files supported) using the receiver's built-in sweep generator, with automatic level calibration and clock-drift correction.
-  - **USB / XLR Measurement Mic + HDMI (Kodi / CoreELEC):** Play multi-channel LPCM (`2.0 / 5.1 / 7.1`) and **Dolby TrueHD Atmos** sweeps through Kodi on CoreELEC, Android TV, Windows, or Linux — supports both **Raw Room Calibration** (automatic EQ/crossover bypass & restore) and **Post-EQ Verification**. See the [Kodi & CoreELEC Setup Guide](docs/kodi-setup.md).
+  - **USB / XLR Measurement Mic + HDMI (Kodi / CoreELEC):** Play multi-channel LPCM (`2.0 / 5.1 / 7.1`) and **Dolby TrueHD Atmos** (`5.1.2` through `9.1.6`) sweeps through Kodi on CoreELEC, Android TV, Windows, or Linux — supports both **Raw Room Calibration** (automatic Denon/Marantz EQ & crossover bypass and restore) and **Post-EQ Verification**. See the [Kodi & CoreELEC Setup Guide](docs/kodi-setup.md).
 - **Flexible Exports:** Saves every session as `manifest.json` + 32-bit float WAV impulse responses, with optional **NumPy (`.npz`)**, **WAV**, **raw PCM**, **frequency-response `.txt`**, and **`.ady`** exports.
 
 <p align="center">
@@ -62,7 +66,7 @@ Inspect every speaker and seating position right after measuring, or open any sa
 Inspect, compare, and upload calibrations directly to your receiver over the network:
 
 - **Supported Formats:**
-  - **`.ady`** — Audyssey measurement files, compiled directly into XT32 Reference & Flat filters on upload (including natural speaker roll-off matching, L/R pairing, HF roll-off curves, and custom target curves).
+  - **`.ady`** — Audyssey measurement files, compiled directly into XT32 Reference & Flat filters on upload with per-channel draggable frequency curtains (click the label to type an exact Hz value), Midrange Compensation, HF Rolloff 1/2, L/R speaker pair editing, and custom target curves.
   - **`.impcal.json`** — Open [IMPULSE Calibration Format](docs/impulse-calibration-format.md) supporting both **Audyssey XT32** and **Dirac Live** (including multi-channel MIMO bass routing). Custom formats can also be added as hosted IMPULSE Apps via `impulse.upload.stage(...)`.
 - **Preview Before Flashing:**
   - Inspect `20 Hz–20 kHz` Magnitude & Phase curves (`Reference` / `Flat`) and compare File vs live AVR distances, trims, and crossovers side by side.

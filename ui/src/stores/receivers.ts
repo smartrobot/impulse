@@ -3,9 +3,13 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { api, errorText, type ReceiverInfo } from "../api";
 
-// Discovery answers for every UPnP device; a receiver advertises a DiracIO or
-// Audyssey port. Everything else (speakers, tuners) is dropped.
-export const isReceiver = (r: ReceiverInfo) => r.dirac_port !== null || r.audyssey_port !== null;
+// Discovery answers for every UPnP/eISCP/IP device; keep any supported AVR
+// (DiracIO, Audyssey, native control protocol, or identified AVR brand).
+export const isReceiver = (r: ReceiverInfo) =>
+  r.dirac_port !== null ||
+  r.audyssey_port !== null ||
+  (r.control_port !== null && r.control_port !== undefined) ||
+  (!!r.brand && r.brand !== "unknown");
 
 export const useReceivers = defineStore("receivers", () => {
   const found = ref<ReceiverInfo[]>([]);
@@ -47,7 +51,7 @@ export const useReceivers = defineStore("receivers", () => {
   }
 
   async function refreshSpeakers(r: ReceiverInfo | null) {
-    if (!r) {
+    if (!r || !r.host) {
       speakers.value = [];
       return;
     }

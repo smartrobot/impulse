@@ -2209,8 +2209,8 @@ pub fn build_audyssey_upload_plan(
         .map(|c| ChannelSettings {
             command_id: c.command_id.clone(),
             speaker_type: c.speaker_type.clone(),
-            distance_m: c.distance_m,
-            level_db: c.trim_db,
+            distance_m: ((c.distance_m.clamp(0.0, 18.0) * 100.0).round() / 100.0),
+            level_db: ((c.trim_db.clamp(-12.0, 12.0) * 2.0).round() / 2.0),
             crossover_hz: c.crossover_hz,
         })
         .collect();
@@ -2404,15 +2404,25 @@ pub async fn execute_audyssey_upload(
             } else {
                 SubwooferMode::Lfe
             };
-            if web.set_subwoofer_output(mode).await.is_ok() {
-                details.push(format!("Subwoofer mode set to {sub_out}"));
+            match web.set_subwoofer_output(mode).await {
+                Ok(()) => details.push(format!("Subwoofer mode set to {sub_out}")),
+                Err(e) => {
+                    let msg = format!("Warning: could not set subwoofer mode to {sub_out} ({e})");
+                    on_event(UploadEvent::Log { line: msg.clone() });
+                    details.push(msg);
+                }
             }
         }
         let lpf = req.lpf_for_lfe.or(pkg.lpf_for_lfe);
-        if let Some(lpf) = lpf
-            && web.set_lpf_for_lfe(lpf).await.is_ok()
-        {
-            details.push(format!("LPF for LFE set to {lpf} Hz"));
+        if let Some(lpf) = lpf {
+            match web.set_lpf_for_lfe(lpf).await {
+                Ok(()) => details.push(format!("LPF for LFE set to {lpf} Hz")),
+                Err(e) => {
+                    let msg = format!("Warning: could not set LPF for LFE to {lpf} Hz ({e})");
+                    on_event(UploadEvent::Log { line: msg.clone() });
+                    details.push(msg);
+                }
+            }
         }
     }
 

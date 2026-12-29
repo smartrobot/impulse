@@ -14,7 +14,12 @@ use avrcal_measurement::manifest::{Manifest, Scale};
 use avrcal_measurement::{MeasurementSet, Response};
 
 /// Audyssey channel code for a Dirac speaker name ("Front Left" -> "FL").
+/// Also accepts `"Custom:<label>"` for user-mapped external DSP outputs (e.g. MiniDSP).
 pub fn channel_code(dirac_name: &str) -> Option<String> {
+    if let Some(custom) = dirac_name.trim().strip_prefix("Custom:") {
+        let label = custom.trim();
+        return (!label.is_empty()).then(|| label.to_string());
+    }
     let n = dirac_name.trim().to_ascii_lowercase();
     let fixed = match n.as_str() {
         "front left" => "FL",

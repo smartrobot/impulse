@@ -1,6 +1,7 @@
 //! Controller tests for the CoreELEC post-EQ verification session.
 
 use avrcal_app::controller::{Controller, CoreelecStart};
+use avrcal_sources::avr_control::AvrBrand;
 use avrcal_sources::coreelec_sweep::CoreelecMode;
 use avrcal_sources::coreelec_sweep::wav::Layout;
 
@@ -15,12 +16,14 @@ fn coreelec() -> CoreelecStart {
         sweep_level_dbfs: -12.0,
         lfe_offset_db: -10.0,
         receiver_host: Some("192.168.1.87".into()),
+        avr_brand: None,
         device: "umik".into(),
         channel: 1,
         exclusive: true,
         calibration: None,
         atmos_clip_dir: None,
         atmos_speakers: None,
+        minidsp_units: Vec::new(),
     }
 }
 
@@ -97,8 +100,58 @@ async fn coreelec_validates_levels_and_hosts() {
     empty_kodi.kodi_host = "   ".into();
     assert!(c.start_coreelec(empty_kodi).await.is_err());
 
-    let mut raw_no_rx = coreelec();
-    raw_no_rx.mode = CoreelecMode::Raw;
-    raw_no_rx.receiver_host = None;
-    assert!(c.start_coreelec(raw_no_rx).await.is_err(), "raw mode requires receiver IP for bass/EQ bypass");
+    // Raw mode without a receiver IP runs cleanly in manual AVR mode (for Yamaha, Anthem, Arcam, etc.).
+    let mut raw_manual = coreelec();
+    raw_manual.mode = CoreelecMode::Raw;
+    raw_manual.receiver_host = None;
+    raw_manual.avr_brand = Some(AvrBrand::Yamaha);
+    let v = c.start_coreelec(raw_manual).await.unwrap();
+    assert!(v.level_ready, "manual AVR raw mode skips Denon auto level check");
+    assert_eq!(v.receiver.as_deref(), Some("Yamaha via Kodi (192.168.1.50:8080)"));
+    c.end().await.unwrap();
+}
+
+#[tokio::test]
+async fn coreelec_minidsp_expands_multi_sub_channels_and_enforces_preset_confirmation() {
+    use avrcal_minidsp::{MappedOutput, MiniDspSafetyPolicy, MiniDspUnitConfig, RawPrepMode};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let c = Controller::new(tmp.path().join("work"));
+
+    let mut unit = MiniDspUnitConfig {
+        id: "192.168.1.100:5380#0".into(),
+        name: "2x4HD".into(),
+        host: "192.168.1.100".into(),
+        port: 5380,
+        device_index: 0,
+        output_peq_bands: 10,
+        master_volume_db: None,
+        safety: MiniDspSafetyPolicy {
+            target_preset: Some(3),
+            confirm_overwrite_preset: false,
+            raw_prep_mode: RawPrepMode::PrepareDedicatedPreset,
+            ..Default::default()
+        },
+        input_channels: vec![Some("SW1".into()), None],
+        routing: Vec::new(),
+        outputs: vec![
+            MappedOutput { output_index: 0, label: "SW1".into(), source_channel: "SW1".into(), input_index: Some(0), gain_db: 0.0, measure: true, protected: true },
+            MappedOutput { output_index: 1, label: "SW2".into(), source_channel: "SW1".into(), input_index: Some(0), gain_db: 0.0, measure: true, protected: true },
+            MappedOutput { output_index: 2, label: "SW3".into(), source_channel: "SW1".into(), input_index: Some(0), gain_db: 0.0, measure: true, protected: true },
+            MappedOutput { output_index: 3, label: "Shaker".into(), source_channel: "SW1".into(), input_index: Some(0), gain_db: 0.0, measure: false, protected: true },
+        ],
+    };
+
+    // Unconfirmed destructive preset prep is refused before starting session.
+    let mut cfg = coreelec();
+    cfg.receiver_host = None;
+    cfg.minidsp_units = vec![unit.clone()];
+    assert!(c.start_coreelec(cfg.clone()).await.is_err());
+
+    // Once confirmed, session starts and expands SW1 -> SW1, SW2, SW3 (excluding muted Shaker).
+    unit.safety.confirm_overwrite_preset = true;
+    cfg.minidsp_units = vec![unit];
+    let v = c.start_coreelec(cfg).await.unwrap();
+    assert_eq!(v.channels, vec!["FL", "C", "FR", "SRA", "SLA", "SW1", "SW2", "SW3"]);
+    c.end().await.unwrap();
 }

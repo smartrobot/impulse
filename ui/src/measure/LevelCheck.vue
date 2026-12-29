@@ -20,8 +20,16 @@ const problem = ref<string | null>(null);
 const MAX_RUNS = 8;
 
 const fmt = (v: number) => v.toFixed(1);
+const fmtSigned = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} dB`;
 const gainLabel = (i: number) => session.view?.channels[i] ?? `speaker ${i + 1}`;
 const gainsText = (g: [number, number][]) => (g.length ? g.map(([i, d]) => `${gainLabel(i)}: ${d} dB`).join(", ") : "none");
+const latestMiniDspLevels = computed(() => {
+  for (let i = runs.value.length - 1; i >= 0; i--) {
+    const lv = runs.value[i].minidsp_levels;
+    if (lv?.length) return lv;
+  }
+  return [];
+});
 
 async function run() {
   running.value = true;
@@ -30,6 +38,8 @@ async function run() {
   runs.value = [];
   let level = startLevelDb.value;
   let gains: [number, number][] = [];
+  let prevLevel: number | null = null;
+  let prevLoudest: number | null = null;
   try {
     for (let i = 0; i < MAX_RUNS && !stopped.value; i++) {
       currentLevelDb.value = level;
@@ -43,6 +53,23 @@ async function run() {
         await session.useLevel(step.plan.level_db, step.plan.stimulus_gains);
         return;
       }
+      const loudest = step.slot_peaks.length ? Math.max(...step.slot_peaks) : null;
+      if (loudest !== null && loudest <= -90) {
+        problem.value = `No microphone signal detected (${loudest.toFixed(1)} dBFS). Check that the right measurement microphone is plugged in and selected.`;
+        return;
+      }
+      if (
+        prevLevel !== null &&
+        prevLoudest !== null &&
+        loudest !== null &&
+        level >= prevLevel + 6 &&
+        loudest < prevLoudest + 2.5
+      ) {
+        problem.value = `Microphone level did not increase when receiver volume was raised (${prevLevel} dB to ${level} dB). Check that the right microphone and AVR input are active.`;
+        return;
+      }
+      prevLevel = level;
+      prevLoudest = loudest;
       level = step.plan.level_db;
       gains = step.plan.stimulus_gains;
     }
@@ -110,6 +137,28 @@ async function keepCurrentVolume() {
             <td v-for="(p, k) in r.slot_peaks" :key="k">{{ fmt(p) }}</td>
             <td class="reason">{{ r.plan?.reason ?? r.failed }}</td>
           </template>
+        </tr>
+      </tbody>
+    </table>
+    <table v-if="latestMiniDspLevels.length" class="runs" data-testid="minidsp-level-table">
+      <thead>
+        <tr>
+          <th>Output</th>
+          <th>Peak</th>
+          <th>Deviation vs Ref</th>
+          <th>Gain Applied</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="m in latestMiniDspLevels" :key="`${m.unit_id}-${m.output_index}`">
+          <td>{{ m.label }} <small class="muted">({{ m.unit_name }} Out {{ m.output_index + 1 }})</small></td>
+          <td>{{ fmt(m.peak_dbfs) }} dBFS</td>
+          <td>{{ fmtSigned(m.deviation_db) }}</td>
+          <td class="reason">
+            {{ fmtSigned(m.applied_gain_db) }}
+            <small v-if="m.written_to_hardware"> MiniDSP Master{{ m.preset ? ` (+ Preset ${m.preset})` : "" }}</small>
+            <small v-else> digital trim</small>
+          </td>
         </tr>
       </tbody>
     </table>

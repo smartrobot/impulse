@@ -27,12 +27,19 @@ const error = ref<string | null>(null);
 
 // An ALSA hw: device is direct hardware access (Linux).
 const isDirect = (d: DeviceInfo) => d.id.startsWith("hw:");
+const isVirtualAudio = (d: DeviceInfo) =>
+  /\b(vb-audio|cable output|virtual cable|stereo mix|loopback|blackhole)\b/i.test(d.name);
 const label = (d: DeviceInfo) => `${d.name} — ${d.id}${isDirect(d) ? " (direct)" : ""}`;
 
 onMounted(async () => {
   try {
     devices.value = await api.captureDevices();
-    const preferred = devices.value.find((d) => /umik/i.test(d.name) && isDirect(d)) ?? devices.value.find((d) => /umik/i.test(d.name)) ?? devices.value[0];
+    const preferred =
+      devices.value.find((d) => /umik/i.test(d.name) && isDirect(d)) ??
+      devices.value.find((d) => /umik/i.test(d.name)) ??
+      devices.value.find((d) => !isVirtualAudio(d) && isDirect(d)) ??
+      devices.value.find((d) => !isVirtualAudio(d)) ??
+      devices.value[0];
     device.value = preferred?.id ?? "";
   } catch (e) {
     error.value = errorText(e);

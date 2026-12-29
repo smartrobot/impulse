@@ -193,7 +193,30 @@ pub fn build_sweep_wav_with_gains(
     lfe_offset_db: f64,
     extra_gains_db: &[(i32, f64)],
 ) -> Result<SweepPlan, String> {
-    build_sweep_wav_full(layout, sweep, sweep_level_dbfs, lfe_offset_db, extra_gains_db, LEAD_SILENCE_FRAMES, TAIL_SILENCE_FRAMES)
+    build_sweep_wav_full(layout, sweep, sweep_level_dbfs, lfe_offset_db, extra_gains_db, &[], LEAD_SILENCE_FRAMES, TAIL_SILENCE_FRAMES)
+}
+
+/// Same as [`build_sweep_wav_with_gains`], omitting any non-reference (`index > 0`)
+/// source channels handled by dedicated MiniDSP solo passes (e.g. `SW1` when split
+/// into `SW1` + `SW2`), while still looking up `extra_gains_db` by original layout index.
+pub fn build_sweep_wav_excluding(
+    layout: Layout,
+    sweep: SweepInfo,
+    sweep_level_dbfs: f64,
+    lfe_offset_db: f64,
+    extra_gains_db: &[(i32, f64)],
+    excluded_source_channels: &[String],
+) -> Result<SweepPlan, String> {
+    build_sweep_wav_full(
+        layout,
+        sweep,
+        sweep_level_dbfs,
+        lfe_offset_db,
+        extra_gains_db,
+        excluded_source_channels,
+        LEAD_SILENCE_FRAMES,
+        TAIL_SILENCE_FRAMES,
+    )
 }
 
 /// Same as [`build_sweep_wav`], with explicit leading/trailing silence (handy in tests).
@@ -205,7 +228,7 @@ pub fn build_sweep_wav_with_silence(
     lead_silence_frames: usize,
     tail_silence_frames: usize,
 ) -> Result<SweepPlan, String> {
-    build_sweep_wav_full(layout, sweep, sweep_level_dbfs, lfe_offset_db, &[], lead_silence_frames, tail_silence_frames)
+    build_sweep_wav_full(layout, sweep, sweep_level_dbfs, lfe_offset_db, &[], &[], lead_silence_frames, tail_silence_frames)
 }
 
 /// Build a fast level-check probe WAV containing only Center (if present, else
@@ -287,12 +310,192 @@ pub fn build_level_probe_wav(
     Ok((plan, real_indices))
 }
 
+/// Build a fast single-channel 1.5 s level-check probe WAV for one speaker
+/// (used for main reference and per-output solo MiniDSP level probing).
+pub fn build_single_channel_probe_wav(
+    layout: Layout,
+    sweep_level_dbfs: f64,
+    lfe_offset_db: f64,
+    extra_gains_db: &[(i32, f64)],
+    source_code: &str,
+    label: &str,
+) -> Result<SweepPlan, String> {
+    check_levels(sweep_level_dbfs, lfe_offset_db)?;
+    let sweep = level_probe_sweep_info();
+    let mut base = exponential_sweep(&sweep, SAMPLE_RATE).map_err(|e| e.to_string())?;
+    let fade = FADE_FRAMES.min(base.len() / 4);
+    apply_hann_fades(&mut base, fade);
+
+    let spk = layout.speakers();
+    let norm = avrcal_minidsp::normalize_source_channel(source_code);
+    let real_idx = spk
+        .iter()
+        .position(|(_, name, is_lfe)| {
+            (*is_lfe && norm == "SW1")
+                || crate::receiver_sweep::set::channel_code(name).as_deref() == Some(norm.as_str())
+        })
+        .ok_or_else(|| format!("source channel {source_code:?} is not present in layout {layout:?}"))?;
+
+    let (wav_ch, _name, is_lfe) = spk[real_idx];
+    let extra = extra_gains_db.iter().find(|(k, _)| *k == real_idx as i32).map_or(0.0, |(_, g)| *g);
+    let base_db = if is_lfe { sweep_level_dbfs + lfe_offset_db } else { sweep_level_dbfs };
+    let gain_db = (base_db + extra).min(MAX_SWEEP_LEVEL_DBFS);
+    let scale = 10f64.powf(gain_db / 20.0);
+
+    let lead_silence_frames = 72_000usize; // 1.5 s for HDMI PCM lock
+    let tail_silence_frames = 24_000usize; // 0.5 s tail
+    let stride = (sweep.length + sweep.silence) as usize;
+    let total_frames = lead_silence_frames + stride + tail_silence_frames;
+    let n_ch = layout.channels() as usize;
+    let bytes_per_sample = 3usize;
+    let data_bytes = total_frames
+        .checked_mul(n_ch)
+        .and_then(|v| v.checked_mul(bytes_per_sample))
+        .ok_or("WAV size overflow")?;
+    let data_size_u32 = u32::try_from(data_bytes).map_err(|_| "WAV exceeds 4 GiB RIFF limit")?;
+
+    let header_len = 68usize;
+    let mut buf = vec![0u8; header_len + data_bytes];
+    write_wav_extensible_header(&mut buf[..header_len], layout.channels(), SAMPLE_RATE, layout.channel_mask(), data_size_u32);
+    write_channel_sweep(&mut buf[header_len..], n_ch * bytes_per_sample, wav_ch, lead_silence_frames, &base, scale);
+
+    let safe_slug: String = label.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    Ok(SweepPlan {
+        wav_bytes: buf,
+        media_filename: format!("level_probe_{safe_slug}.wav"),
+        content_type: "audio/wav".into(),
+        layout,
+        sweep,
+        lead_silence_frames,
+        total_frames,
+        speakers: vec![label.to_string()],
+        slot_names: vec![label.to_string()],
+        stimulus_gains_db: vec![(0, gain_db)],
+    })
+}
+
+/// Build a 2-slot clock-anchored sweep WAV for isolating one MiniDSP output fed
+/// by `target_source_code` (e.g. `"SW1"` / `"LFE"` or `"FL"`):
+/// `[ref_channel, target_source_code]`.
+///
+/// Using the same [`SweepInfo`] as the main sweep and reusing the main pass's
+/// measured clock drift guarantees identical scale, sample rate, and
+/// reference-locked timing without replaying a redundant trailing repeat slot.
+pub fn build_solo_sweep_wav(
+    layout: Layout,
+    sweep: SweepInfo,
+    sweep_level_dbfs: f64,
+    lfe_offset_db: f64,
+    extra_gains_db: &[(i32, f64)],
+    ref_code: &str,
+    target_source_code: &str,
+    output_label: &str,
+) -> Result<SweepPlan, String> {
+    check_levels(sweep_level_dbfs, lfe_offset_db)?;
+    if (sweep.samplerate - SAMPLE_RATE as f64).abs() > 1e-6 {
+        return Err(format!("CoreELEC sweep requires {SAMPLE_RATE} Hz, got {}", sweep.samplerate));
+    }
+    let spk = layout.speakers();
+    let find_idx = |code: &str| -> Option<usize> {
+        let norm = avrcal_minidsp::normalize_source_channel(code);
+        spk.iter().position(|(_, name, is_lfe)| {
+            if *is_lfe && norm == "SW1" {
+                return true;
+            }
+            crate::receiver_sweep::set::channel_code(name).as_deref() == Some(norm.as_str())
+        })
+    };
+    let ref_idx = find_idx(ref_code).unwrap_or(0);
+    let target_idx = find_idx(target_source_code)
+        .ok_or_else(|| format!("source channel {target_source_code:?} is not present in layout {layout:?}"))?;
+
+    let mut base = exponential_sweep(&sweep, SAMPLE_RATE).map_err(|e| e.to_string())?;
+    let fade = FADE_FRAMES.min(base.len() / 4);
+    apply_hann_fades(&mut base, fade);
+
+    let lead_silence_frames = LEAD_SILENCE_FRAMES;
+    let tail_silence_frames = TAIL_SILENCE_FRAMES;
+    let stride = (sweep.length + sweep.silence) as usize;
+    let slots = 2usize; // ref, target (reuses main pass clock drift)
+    let total_frames = lead_silence_frames + slots * stride + tail_silence_frames;
+    let n_ch = layout.channels() as usize;
+    let bytes_per_sample = 3usize;
+    let data_bytes = total_frames
+        .checked_mul(n_ch)
+        .and_then(|v| v.checked_mul(bytes_per_sample))
+        .ok_or("WAV size overflow")?;
+    let data_size_u32 = u32::try_from(data_bytes).map_err(|_| "WAV exceeds 4 GiB RIFF limit")?;
+
+    let header_len = 68usize;
+    let mut buf = vec![0u8; header_len + data_bytes];
+    write_wav_extensible_header(&mut buf[..header_len], layout.channels(), SAMPLE_RATE, layout.channel_mask(), data_size_u32);
+
+    let pcm = &mut buf[header_len..];
+    let frame_stride_bytes = n_ch * bytes_per_sample;
+    let extra_for = |real_idx: usize| -> f64 {
+        extra_gains_db.iter().find(|(k, _)| *k == real_idx as i32).map_or(0.0, |(_, g)| *g)
+    };
+
+    let (ref_ch, ref_name, ref_lfe) = spk[ref_idx];
+    let (tgt_ch, _tgt_name, tgt_lfe) = spk[target_idx];
+    let ref_db = ((if ref_lfe { sweep_level_dbfs + lfe_offset_db } else { sweep_level_dbfs }) + extra_for(ref_idx)).min(MAX_SWEEP_LEVEL_DBFS);
+    let tgt_db = ((if tgt_lfe { sweep_level_dbfs + lfe_offset_db } else { sweep_level_dbfs }) + extra_for(target_idx)).min(MAX_SWEEP_LEVEL_DBFS);
+
+    write_channel_sweep(pcm, frame_stride_bytes, ref_ch, lead_silence_frames, &base, 10f64.powf(ref_db / 20.0));
+    write_channel_sweep(pcm, frame_stride_bytes, tgt_ch, lead_silence_frames + stride, &base, 10f64.powf(tgt_db / 20.0));
+
+    let label_name = format!("Custom:{output_label}");
+    Ok(SweepPlan {
+        wav_bytes: buf,
+        media_filename: format!("solo_{}.wav", output_label.replace(|c: char| !c.is_ascii_alphanumeric(), "_")),
+        content_type: "audio/wav".into(),
+        layout,
+        sweep,
+        lead_silence_frames,
+        total_frames,
+        speakers: vec![ref_name.to_string(), label_name.clone()],
+        slot_names: vec![ref_name.to_string(), label_name],
+        stimulus_gains_db: vec![(0, ref_db), (1, tgt_db)],
+    })
+}
+
+/// Pick the best unsplit bed speaker to use as the acoustic clock-lock reference
+/// (preferring `FL`, then `FR`, then `C`, then any other non-subwoofer speaker
+/// not listed in `excluded_source_channels`). Falls back to `FL` if all bed
+/// speakers are split.
+pub fn pick_reference_channel(channel_codes: &[String], excluded_source_channels: &[String]) -> String {
+    let excluded: Vec<String> = excluded_source_channels
+        .iter()
+        .map(|c| avrcal_minidsp::normalize_source_channel(c))
+        .collect();
+    let is_ok = |code: &str| {
+        let norm = avrcal_minidsp::normalize_source_channel(code);
+        !norm.starts_with("SW") && norm != "LFE" && !excluded.contains(&norm)
+    };
+    for preferred in ["FL", "FR", "C"] {
+        if channel_codes.iter().any(|c| avrcal_minidsp::normalize_source_channel(c) == preferred)
+            && is_ok(preferred)
+        {
+            return preferred.to_string();
+        }
+    }
+    if let Some(code) = channel_codes.iter().find(|c| is_ok(c)) {
+        return avrcal_minidsp::normalize_source_channel(code);
+    }
+    channel_codes
+        .first()
+        .map(|c| avrcal_minidsp::normalize_source_channel(c))
+        .unwrap_or_else(|| "FL".to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_sweep_wav_full(
     layout: Layout,
     sweep: SweepInfo,
     sweep_level_dbfs: f64,
     lfe_offset_db: f64,
     extra_gains_db: &[(i32, f64)],
+    excluded_source_channels: &[String],
     lead_silence_frames: usize,
     tail_silence_frames: usize,
 ) -> Result<SweepPlan, String> {
@@ -304,9 +507,46 @@ fn build_sweep_wav_full(
     let fade = FADE_FRAMES.min(base.len() / 4);
     apply_hann_fades(&mut base, fade);
 
-    let spk = layout.speakers();
+    let excluded_norm: Vec<String> = excluded_source_channels
+        .iter()
+        .map(|c| avrcal_minidsp::normalize_source_channel(c))
+        .collect();
+    let all_spk = layout.speakers();
+    let layout_codes = layout.channel_codes();
+    let ref_code = pick_reference_channel(&layout_codes, &excluded_norm);
+
+    let mut included: Vec<(usize, usize, &'static str, bool)> = all_spk
+        .iter()
+        .enumerate()
+        .filter(|&(_, &(_, name, _))| {
+            if excluded_norm.is_empty() {
+                return true;
+            }
+            let code = crate::receiver_sweep::set::channel_code(name)
+                .map(|c| avrcal_minidsp::normalize_source_channel(&c));
+            match code {
+                Some(c) if c == ref_code => true,
+                Some(c) => !excluded_norm.contains(&c),
+                None => true,
+            }
+        })
+        .map(|(orig_idx, &(wav_ch, name, is_lfe))| (orig_idx, wav_ch, name, is_lfe))
+        .collect();
+
+    // Ensure the chosen reference channel is slot 0 so its trailing repeat locks the clock.
+    if let Some(ref_pos) = included.iter().position(|&(_, _, name, _)| {
+        crate::receiver_sweep::set::channel_code(name)
+            .map(|c| avrcal_minidsp::normalize_source_channel(&c))
+            .as_deref()
+            == Some(ref_code.as_str())
+    }) && ref_pos != 0
+    {
+        let ref_entry = included.remove(ref_pos);
+        included.insert(0, ref_entry);
+    }
+
     let stride = (sweep.length + sweep.silence) as usize;
-    let slots = spk.len() + 1; // +1 for Front Left repeat
+    let slots = included.len() + 1; // +1 for Front Left repeat
     let total_frames = lead_silence_frames + slots * stride + tail_silence_frames;
     let n_ch = layout.channels() as usize;
     let bytes_per_sample = 3usize; // 24-bit PCM
@@ -323,18 +563,18 @@ fn build_sweep_wav_full(
 
     let pcm = &mut buf[header_len..];
     let frame_stride_bytes = n_ch * bytes_per_sample;
-    let mut speakers = Vec::with_capacity(spk.len());
+    let mut speakers = Vec::with_capacity(included.len());
     let mut slot_names = Vec::with_capacity(slots);
-    let mut stimulus_gains_db = Vec::with_capacity(spk.len());
+    let mut stimulus_gains_db = Vec::with_capacity(included.len());
 
-    let extra_for = |slot_idx: usize| -> f64 {
-        extra_gains_db.iter().find(|(k, _)| *k == slot_idx as i32).map_or(0.0, |(_, g)| *g)
+    let extra_for = |orig_idx: usize| -> f64 {
+        extra_gains_db.iter().find(|(k, _)| *k == orig_idx as i32).map_or(0.0, |(_, g)| *g)
     };
 
-    // Emit each configured speaker.
-    for (slot_idx, &(wav_ch, name, is_lfe)) in spk.iter().enumerate() {
+    // Emit each included speaker.
+    for (slot_idx, &(orig_idx, wav_ch, name, is_lfe)) in included.iter().enumerate() {
         let base_db = if is_lfe { sweep_level_dbfs + lfe_offset_db } else { sweep_level_dbfs };
-        let gain_db = (base_db + extra_for(slot_idx)).min(MAX_SWEEP_LEVEL_DBFS);
+        let gain_db = (base_db + extra_for(orig_idx)).min(MAX_SWEEP_LEVEL_DBFS);
         let scale = 10f64.powf(gain_db / 20.0);
         let start_frame = lead_silence_frames + slot_idx * stride;
         write_channel_sweep(pcm, frame_stride_bytes, wav_ch, start_frame, &base, scale);
@@ -344,11 +584,11 @@ fn build_sweep_wav_full(
     }
 
     // Final slot: repeat of speaker 0 (Front Left) at its exact gain.
-    let (fl_ch, fl_name, fl_is_lfe) = spk[0];
+    let (fl_orig_idx, fl_ch, fl_name, fl_is_lfe) = included[0];
     let fl_base_db = if fl_is_lfe { sweep_level_dbfs + lfe_offset_db } else { sweep_level_dbfs };
-    let fl_gain_db = (fl_base_db + extra_for(0)).min(MAX_SWEEP_LEVEL_DBFS);
+    let fl_gain_db = (fl_base_db + extra_for(fl_orig_idx)).min(MAX_SWEEP_LEVEL_DBFS);
     let fl_scale = 10f64.powf(fl_gain_db / 20.0);
-    let repeat_start = lead_silence_frames + spk.len() * stride;
+    let repeat_start = lead_silence_frames + included.len() * stride;
     write_channel_sweep(pcm, frame_stride_bytes, fl_ch, repeat_start, &base, fl_scale);
     slot_names.push(format!("{fl_name} repeat"));
 
@@ -437,4 +677,93 @@ fn write_wav_extensible_header(out: &mut [u8], channels: u16, sample_rate: u32, 
     // data chunk header
     out[60..64].copy_from_slice(b"data");
     out[64..68].copy_from_slice(&data_size.to_le_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excluding_soloed_sub_omits_lfe_from_main_pass_and_preserves_gain_indices() {
+        let sweep = SweepInfo {
+            samplerate: SAMPLE_RATE as f64,
+            start_freq: 20.0,
+            end_freq: 20_000.0,
+            length: 4800,
+            silence: 2400,
+        };
+        let gains = vec![(1, -3.0), (5, -6.0)];
+        let main = build_sweep_wav_excluding(
+            Layout::Surround51,
+            sweep.clone(),
+            -12.0,
+            -10.0,
+            &gains,
+            &["SW1".to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            main.speakers,
+            vec!["Front Left", "Center", "Front Right", "Surround Right", "Surround Left"]
+        );
+        assert_eq!(main.slot_names.last().map(String::as_str), Some("Front Left repeat"));
+        // Center is slot 1 (orig_idx 1) and keeps its -3.0 dB extra gain -> -15.0 dBFS.
+        assert_eq!(main.stimulus_gains_db[1], (1, -15.0));
+
+        // Solo pass for SW2 looks up orig_idx 5 (-6.0 dB extra) on top of -12 - 10 = -22 -> -28 dBFS.
+        let solo = build_solo_sweep_wav(
+            Layout::Surround51,
+            sweep,
+            -12.0,
+            -10.0,
+            &gains,
+            "FL",
+            "SW1",
+            "SW2",
+        )
+        .unwrap();
+        assert_eq!(solo.speakers, vec!["Front Left", "Custom:SW2"]);
+        assert_eq!(solo.slot_names, vec!["Front Left", "Custom:SW2"]);
+        assert_eq!(solo.stimulus_gains_db, vec![(0, -12.0), (1, -28.0)]);
+    }
+
+    #[test]
+    fn active_multiway_fl_and_fr_switches_main_reference_to_unsplit_center() {
+        let sweep = SweepInfo {
+            samplerate: SAMPLE_RATE as f64,
+            start_freq: 20.0,
+            end_freq: 20_000.0,
+            length: 4800,
+            silence: 2400,
+        };
+        let excluded = vec!["FL".to_string(), "FR".to_string(), "SW1".to_string()];
+        let ref_code = pick_reference_channel(&Layout::Surround51.channel_codes(), &excluded);
+        assert_eq!(ref_code, "C");
+
+        let main = build_sweep_wav_excluding(
+            Layout::Surround51,
+            sweep.clone(),
+            -12.0,
+            -10.0,
+            &[],
+            &excluded,
+        )
+        .unwrap();
+        assert_eq!(main.speakers, vec!["Center", "Surround Right", "Surround Left"]);
+        assert_eq!(main.slot_names.last().map(String::as_str), Some("Center repeat"));
+
+        let solo_fl_hf = build_solo_sweep_wav(
+            Layout::Surround51,
+            sweep,
+            -12.0,
+            -10.0,
+            &[],
+            &ref_code,
+            "FL",
+            "FL_HF",
+        )
+        .unwrap();
+        assert_eq!(solo_fl_hf.speakers, vec!["Center", "Custom:FL_HF"]);
+        assert_eq!(solo_fl_hf.slot_names, vec!["Center", "Custom:FL_HF"]);
+    }
 }

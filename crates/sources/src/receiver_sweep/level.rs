@@ -23,6 +23,23 @@ pub const MIN_STIMULUS_GAIN_DB: f64 = -12.0;
 pub const PROBE_CLIP_GUARD_DBFS: f64 = -10.0;
 /// Fast probe floor: peaks at or below this are too close to room noise to extrapolate linearly.
 pub const PROBE_NOISE_FLOOR_DBFS: f64 = -52.0;
+/// Dead-mic / digital-silence threshold: any peak at or below this means the
+/// selected capture device is disconnected, muted, or a silent virtual cable.
+/// Never raise receiver volume when the mic hears digital silence.
+pub const PROBE_DEAD_MIC_DBFS: f64 = -90.0;
+
+/// Returns an actionable error message when a probe capture recorded digital
+/// silence (`<= PROBE_DEAD_MIC_DBFS`) so callers abort immediately instead of
+/// stepping receiver volume louder.
+pub fn dead_mic_error(peak_dbfs: f64, device_name: &str) -> Option<String> {
+    if peak_dbfs <= PROBE_DEAD_MIC_DBFS {
+        Some(format!(
+            "No microphone signal detected on \"{device_name}\" (peak {peak_dbfs:.1} dBFS). Check that your measurement microphone is plugged in, selected, and unmuted."
+        ))
+    } else {
+        None
+    }
+}
 
 /// The next run's settings.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -37,8 +54,35 @@ pub struct LevelPlan {
     pub reason: String,
 }
 
-fn half_db(x: f64) -> f64 {
+pub(crate) fn half_db(x: f64) -> f64 {
     (x * 2.0).round() / 2.0
+}
+
+/// Safe hardware gain bounds (dB) written to a MiniDSP spare preset during level matching.
+pub const MINIDSP_LEVEL_MIN_GAIN_DB: f64 = -24.0;
+pub const MINIDSP_LEVEL_MAX_GAIN_DB: f64 = 12.0;
+
+/// Compute the MiniDSP output gain (dB, 0.5 dB steps) needed to bring a soloed
+/// output from `predicted_peak_dbfs` (at the target AVR master volume) to
+/// [`TARGET_PEAK_DBFS`]. When `can_write_hardware` is `true` (dedicated spare
+/// preset), allows both cut and modest boost (`-24..+6 dB`); when `false`
+/// (active preset untouched), computes a safe digital cut only (`-24..0 dB`,
+/// or `0 dB` if `allow_digital_trim` is false).
+pub fn compute_solo_output_gain_db(
+    predicted_peak_dbfs: f64,
+    can_write_hardware: bool,
+    allow_digital_trim: bool,
+) -> f64 {
+    let delta = TARGET_PEAK_DBFS - predicted_peak_dbfs;
+    if can_write_hardware {
+        let g = half_db(delta).clamp(MINIDSP_LEVEL_MIN_GAIN_DB, MINIDSP_LEVEL_MAX_GAIN_DB);
+        if g.abs() < 0.5 { 0.0 } else { g }
+    } else if allow_digital_trim {
+        let g = half_db(delta.min(0.0)).clamp(MINIDSP_LEVEL_MIN_GAIN_DB, 0.0);
+        if g.abs() < 0.5 { 0.0 } else { g }
+    } else {
+        0.0
+    }
 }
 
 /// Plan the next run from this run's slot peaks (`slot_peaks[i]` for speaker
@@ -291,5 +335,23 @@ mod tests {
         let quiet = plan_probe_level(-35.0, &[], &[-56.0, -55.0], &[1, 5], Some(1), -10.0, true);
         assert!(!quiet.done, "noise floor must step up and re-probe: {}", quiet.reason);
         assert_eq!(quiet.level_db, -23.0, "{}", quiet.reason);
+    }
+
+    #[test]
+    fn solo_output_gain_levels_hot_and_quiet_subs_within_safe_bounds() {
+        assert_eq!(compute_solo_output_gain_db(-28.0, true, true), -6.0);
+        assert_eq!(compute_solo_output_gain_db(-38.0, true, true), 4.0);
+        assert_eq!(compute_solo_output_gain_db(-48.0, true, true), 12.0);
+        assert_eq!(compute_solo_output_gain_db(-34.2, true, true), 0.0);
+        assert_eq!(compute_solo_output_gain_db(-28.0, false, true), -6.0);
+        assert_eq!(compute_solo_output_gain_db(-40.0, false, true), 0.0);
+        assert_eq!(compute_solo_output_gain_db(-28.0, false, false), 0.0);
+    }
+
+    #[test]
+    fn dead_mic_guard_catches_digital_silence_and_allows_real_room_noise() {
+        assert!(dead_mic_error(-240.0, "CABLE Output").is_some());
+        assert!(dead_mic_error(-95.0, "UMIK-1").is_some());
+        assert!(dead_mic_error(-68.0, "UMIK-1").is_none());
     }
 }

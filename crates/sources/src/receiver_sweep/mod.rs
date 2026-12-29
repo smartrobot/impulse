@@ -49,6 +49,30 @@ pub struct ReceiverSweepConfig {
     pub stimulus_gains: Vec<(i32, f64)>,
 }
 
+/// Measured level deviation and applied gain for one soloed MiniDSP output.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, ts_rs::TS)]
+pub struct MiniDspLevelAdjustment {
+    pub unit_id: String,
+    pub unit_name: String,
+    /// 0-based MiniDSP output index.
+    pub output_index: usize,
+    /// Channel label (e.g. `"SW1"`, `"SW2"`, `"FL_HF"`).
+    pub label: String,
+    /// AVR source channel feeding this output (e.g. `"SW1"`, `"FL"`).
+    pub source_channel: String,
+    /// Measured peak (dBFS) during the level probe.
+    pub peak_dbfs: f64,
+    /// Deviation (dB) relative to the main reference speaker (positive = louder than reference).
+    pub deviation_db: f64,
+    /// Output gain (dB) applied to this output on MiniDSP hardware (spare preset) or digitally.
+    pub applied_gain_db: f64,
+    /// True when `applied_gain_db` was written directly to the MiniDSP output.
+    pub written_to_hardware: bool,
+    /// 1-based MiniDSP preset slot when `written_to_hardware` is true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<u8>,
+}
+
 /// One run of the level check.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct LevelStep {
@@ -65,6 +89,9 @@ pub struct LevelStep {
     pub failed: Option<String>,
     /// Where the capture was saved.
     pub capture: String,
+    /// Per-output level deviations and gains for soloed MiniDSP outputs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub minidsp_levels: Vec<MiniDspLevelAdjustment>,
 }
 
 /// What one sweep session produced.
@@ -322,6 +349,7 @@ impl ReceiverSweep {
             receiver_restored: outcome.receiver_restored,
             failed: None,
             capture: folder.display().to_string(),
+            minidsp_levels: Vec::new(),
         };
 
         if outcome.status != "captured" || outcome.probe_windows.is_empty() {
@@ -329,6 +357,10 @@ impl ReceiverSweep {
             return Ok(result);
         }
 
+        if let Some(err) = level::dead_mic_error(recording.summary.peak_dbfs, &recording.summary.stream.device) {
+            result.failed = Some(err);
+            return Ok(result);
+        }
         let rate = recording.summary.stream.rate.max(1) as f64;
         // DiracIO StartStimuli has ~0.85 s startup silence before pink noise begins.
         let settle = (0.90 * rate).round() as usize;
@@ -379,7 +411,12 @@ impl ReceiverSweep {
             receiver_restored: outcome.receiver_restored,
             failed: None,
             capture: folder.display().to_string(),
+            minidsp_levels: Vec::new(),
         };
+        if let Some(err) = level::dead_mic_error(recording.summary.peak_dbfs, &recording.summary.stream.device) {
+            result.failed = Some(err);
+            return Ok(result);
+        }
         let input = match capture_input(&outcome, &log, &recording) {
             Ok(i) => i,
             Err(e) => {

@@ -149,6 +149,19 @@ test("edits .ady HF roll-off, midrange compensation, curtain, and Dynamic EQ ref
           filter_taps: 1024,
           has_flat_curve: true,
         },
+        {
+          channel: "FR",
+          speaker_type: "S",
+          distance_m: 4.0,
+          trim_db: -2.0,
+          crossover_hz: 80,
+          midrange_compensation: opts?.channels?.FR?.midrange_compensation ?? false,
+          rolloff_hz: opts?.channels?.FR?.rolloff_hz ?? 20000,
+          gain_db: null,
+          delay_ms: null,
+          filter_taps: 1024,
+          has_flat_curve: true,
+        },
       ],
       preset: 1,
       dynamic_eq: true,
@@ -187,6 +200,11 @@ test("edits .ady HF roll-off, midrange compensation, curtain, and Dynamic EQ ref
   expect(w.find("[data-testid=ady-filter-options]").exists()).toBe(true);
   await w.get("[data-testid=ady-hf-rolloff]").setValue("2");
   await w.get("[data-testid=mrc-FL]").setValue(true);
+  // Stereo pair sync: changing FL crossover to 100 Hz also updates FR; out-of-range trim clamps to -12..+12 in 0.5 dB steps.
+  await w.get('select[aria-label="FL crossover"]').setValue("100");
+  const flTrim = w.get('input[aria-label="FL trim"]');
+  await flTrim.setValue("-2.3");
+  await flTrim.trigger("blur");
   await flushPromises();
 
   expect(
@@ -215,7 +233,8 @@ test("edits .ady HF roll-off, midrange compensation, curtain, and Dynamic EQ ref
     options: {
       hf_rolloff_type: 2,
       channels: {
-        FL: { midrange_compensation: true },
+        FL: { midrange_compensation: true, crossover_hz: 100, trim_db: -2.5 },
+        FR: { crossover_hz: 100 },
       },
     },
   });

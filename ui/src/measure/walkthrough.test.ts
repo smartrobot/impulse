@@ -71,6 +71,23 @@ test("Finish is disabled while a position has failed, and the failure is shown",
   expect(w.get("[data-testid=finish]").attributes("disabled")).toBeDefined();
   await w.get("[data-testid=chip-1]").trigger("click");
   expect(w.get("[data-testid=guide]").text()).toContain("analysis failed");
+  expect(w.find("[data-testid=add-position]").exists()).toBe(false);
+  expect(w.get("[data-testid=remeasure-1]").text()).toContain("Re-measure position 2");
+});
+
+test("failed Position 1 in a 1 Point pattern prompts to re-measure instead of moving to Position 2", async () => {
+  const w = await tab(
+    view({
+      kind: "coreelec",
+      positions: [pos(0, "failed", { failed: "correlation 0.0638 is below the required 0.8" })],
+      next_position: 1,
+    }),
+  );
+  const guide = w.get("[data-testid=guide]");
+  expect(guide.text()).toContain("Position 1 failed");
+  expect(guide.text()).not.toContain("Move mic to Position 2");
+  expect(w.find("[data-testid=add-position]").exists()).toBe(false);
+  expect(w.get("[data-testid=remeasure-0]").text()).toContain("Re-measure position 1");
 });
 
 test("position 1 has no Delete; later positions do", async () => {
@@ -154,16 +171,20 @@ test("a save that worked is reported even when leaving the session fails", async
   expect(w.text()).toContain("set.npz");
 });
 
-test("with one receiver on the network the tab opens at the mic choice", async () => {
+test("with one receiver on the network Step 1 selects it, keeps external DSP optional, and continues to Method & Pattern in one click", async () => {
   handlers.session_view = () => view({ kind: null, next_position: null });
   handlers.discover = () => [{ host: "192.168.1.87", name: null, model: "AVR-X3800H", dirac_port: 1, dirac_rest_port: 2, audyssey_port: 1256 }];
   const w = mountApp({ render: () => [h(Dialog), h(MeasureTab)] });
   await flushPromises();
-  expect(w.text()).toContain("Microphone");
   expect(w.get(`[data-testid="receiver-192.168.1.87"]`).attributes("aria-pressed")).toBe("true");
+  expect(w.find("[data-testid=minidsp-prompt]").exists()).toBe(true);
+  expect(w.find("[data-testid=minidsp-host]").exists()).toBe(false);
+  await w.get("[data-testid=system-continue]").trigger("click");
+  await flushPromises();
+  expect(w.text()).toContain("Microphone");
 });
 
-test("with several receivers the mic choice waits for a click on one", async () => {
+test("with several receivers Step 1 waits for a click on one before showing Continue", async () => {
   handlers.session_view = () => view({ kind: null, next_position: null });
   handlers.discover = () => [
     { host: "192.168.1.87", name: null, model: "AVR-X3800H", dirac_port: 1, dirac_rest_port: 2, audyssey_port: 1256 },
@@ -171,10 +192,10 @@ test("with several receivers the mic choice waits for a click on one", async () 
   ];
   const w = mountApp({ render: () => [h(Dialog), h(MeasureTab)] });
   await flushPromises();
-  expect(w.text()).not.toContain("Microphone");
+  expect(w.find("[data-testid=system-continue]").exists()).toBe(false);
   await w.get(`[data-testid="receiver-192.168.1.88"]`).trigger("click");
   await flushPromises();
-  expect(w.text()).toContain("Microphone");
+  expect(w.find("[data-testid=system-continue]").exists()).toBe(true);
 });
 
 const saveOk = (exports: string[] = [], export_errors: string[] = []) => () => ({ dir: "/home/me/set", positions: 1, responses: 2, exports, export_errors });
@@ -387,6 +408,10 @@ test("Audyssey setup confirms with Start Guided Capture, shows readiness errors,
   handlers.end_session = () => null;
 
   const w = mountApp({ render: () => [h(Dialog), h(MeasureTab)] });
+  await flushPromises();
+
+  // Continue from Step 1 (System) -> Step 2 (Method & Pattern)
+  await w.get("[data-testid=system-continue]").trigger("click");
   await flushPromises();
 
   // Select Audyssey mic + 3-point pattern -> still on setup until confirmed!

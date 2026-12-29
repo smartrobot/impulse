@@ -30,13 +30,13 @@ pub use drift::{DriftConfig, ImpulseDrift, first_impulse, impulse_drift, slot_pe
 pub use error::{AnalysisError, Result};
 pub use export::{write_analysis, write_wav_f32};
 pub use impulse::{ImpulseResponse, IrWindow, extract_impulse_responses};
-pub use pipeline::{AnalysisConfig, AnalysisReport, CaptureAnalysis, CaptureInput, analyze};
+pub use pipeline::{AnalysisConfig, AnalysisReport, CaptureAnalysis, CaptureInput, analyze, analyze_with_known_drift};
 pub use reference::{
     Match, ReferenceCheck, ReferenceConfig, ReferenceMatch, SweepInfo, assumed_reference_separation_seconds,
     check_reference, find_repeated_reference,
 };
 pub use timing::{
     ONSET_BELOW_PEAK_DB, onset_position,
-    BandTiming, ChannelPeak, ChannelTiming, Deconvolution, Speaker, TimingConfig, channel_timing, deconvolve,
-    exponential_sweep, inverse_filter, peak_position, slot_names,
+    BandTiming, ChannelPeak, ChannelTiming, Deconvolution, Speaker, TimingConfig, channel_timing,
+    channel_timing_with_repeat, deconvolve, exponential_sweep, inverse_filter, peak_position, slot_names,
 };

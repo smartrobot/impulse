@@ -11,11 +11,13 @@ use crate::review::{ReviewData, build_review};
 use crate::save::{Exports, SaveResult, renumber, save};
 use avrcal_capture::CaptureConfig;
 use avrcal_measurement::{EqState, MeasurementRole, MeasurementSet};
+use avrcal_minidsp::{MiniDspUnitConfig, SavedMiniDspUnit};
 use avrcal_sources::audyssey_mic::{AudysseyMic, StartOptions};
+use avrcal_sources::avr_control::AvrBrand;
 use avrcal_sources::coreelec_sweep::kodi::KodiConfig;
 use avrcal_sources::coreelec_sweep::wav::Layout;
 use avrcal_sources::coreelec_sweep::{CoreelecMode, CoreelecSweep, CoreelecSweepConfig};
-use avrcal_sources::receiver_sweep::{LevelStep, ReceiverSweep, ReceiverSweepConfig, check_level};
+use avrcal_sources::receiver_sweep::{LevelStep, MiniDspLevelAdjustment, ReceiverSweep, ReceiverSweepConfig, check_level};
 use avrcal_sources::{Event, Source};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
@@ -46,8 +48,13 @@ pub struct CoreelecStart {
     pub layout: Layout,
     pub sweep_level_dbfs: f64,
     pub lfe_offset_db: f64,
-    /// Optional AVR IP for read-only metadata (preset, EQ mode, volume).
+    /// Optional AVR IP for network control & read-only metadata (preset, EQ mode, volume).
     pub receiver_host: Option<String>,
+    /// Optional AVR brand family (`denon_marantz`, `arcam`, `yamaha`, `pioneer`,
+    /// `onkyo`, `integra`, `anthem`, `nad`, `generic`). Defaults to `denon_marantz`
+    /// when `receiver_host` is provided, or `generic` when omitted.
+    #[serde(default)]
+    pub avr_brand: Option<AvrBrand>,
     pub device: String,
     /// 1-based input channel.
     pub channel: u16,
@@ -59,6 +66,10 @@ pub struct CoreelecStart {
     /// Optional explicit speaker list for dynamic TrueHD Atmos `.mka` splicing.
     #[serde(default)]
     pub atmos_speakers: Option<Vec<String>>,
+    /// Optional 1..N external MiniDSP processors (`minidsp-rs` HTTP API) mapped
+    /// into the signal chain for preset-safe per-output measurement.
+    #[serde(default)]
+    pub minidsp_units: Vec<MiniDspUnitConfig>,
 }
 
 /// Everything the page shows about the session, returned after every action.
@@ -87,6 +98,9 @@ pub struct SessionView {
     /// Auto-saved session folder ID inside `sessions/` (e.g., `"session-1797800000"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// Per-output MiniDSP level deviations and applied gains from the level check.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub minidsp_levels: Vec<MiniDspLevelAdjustment>,
 }
 
 enum Active {
@@ -310,6 +324,16 @@ impl Controller {
         .await;
     }
 
+    async fn spawn_bg_minidsp_restore(&self, pending: Vec<SavedMiniDspUnit>) {
+        if pending.is_empty() {
+            return;
+        }
+        self.spawn_bg_task(async move {
+            let _ = avrcal_minidsp::restore_units(&pending).await;
+        })
+        .await;
+    }
+
     async fn spawn_bg_audyssey_exit(&self, session: Option<avrcal_sources::audyssey_mic::Session>) {
         let Some(session) = session else {
             return;
@@ -346,6 +370,10 @@ impl Controller {
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str())
             .map(str::to_string);
+        let minidsp_levels = match &inner.active {
+            Some(Active::Coreelec { sweep, .. }) => sweep.minidsp_levels().to_vec(),
+            _ => Vec::new(),
+        };
         SessionView {
             kind,
             receiver: inner.receiver.clone(),
@@ -360,6 +388,7 @@ impl Controller {
             stimulus_gains: inner.level.as_ref().map(|l| l.1.clone()).unwrap_or_default(),
             sub_channels,
             session_id,
+            minidsp_levels,
         }
     }
 
@@ -480,6 +509,13 @@ impl Controller {
             None
         };
         let use_atmos = atmos_clip_dir.is_some();
+        let avr_brand = cfg.avr_brand.unwrap_or_else(|| {
+            if receiver_host.is_some() {
+                AvrBrand::DenonMarantz
+            } else {
+                AvrBrand::Generic
+            }
+        });
         let sweep = CoreelecSweep::new(CoreelecSweepConfig {
             mode: cfg.mode,
             kodi: KodiConfig {
@@ -492,6 +528,7 @@ impl Controller {
             sweep_level_dbfs: cfg.sweep_level_dbfs,
             lfe_offset_db: cfg.lfe_offset_db,
             receiver_host,
+            avr_brand,
             capture: CaptureConfig {
                 device: cfg.device,
                 rate: 48000,
@@ -503,8 +540,12 @@ impl Controller {
             work_dir: work_dir.clone(),
             atmos_clip_dir,
             atmos_speakers: if use_atmos { atmos_speakers } else { None },
+            minidsp_units: cfg.minidsp_units,
         })?;
-        inner.receiver = Some(format!("CoreELEC ({kodi_host}:{})", cfg.kodi_port));
+        inner.receiver = Some(match avr_brand {
+            AvrBrand::DenonMarantz => format!("CoreELEC ({kodi_host}:{})", cfg.kodi_port),
+            brand => format!("{} via Kodi ({kodi_host}:{})", brand.display_name(), cfg.kodi_port),
+        });
         inner.channels = sweep.channels();
         inner.active = Some(Active::Coreelec { sweep: Box::new(sweep), work_dir, mode: cfg.mode });
         self.active.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -755,18 +796,19 @@ impl Controller {
     /// (Audyssey `EXIT_AUDMD` or Dirac/CoreELEC `avr_raw::restore`) while
     /// keeping the captured responses available for Review and Save.
     pub async fn release_receiver(&self) -> SessionView {
-        let (view, pending_raw, pending_audyssey) = {
+        let (view, pending_raw, pending_audyssey, pending_minidsp) = {
             let mut inner = self.inner.lock().await;
-            let (raw, audy) = match inner.active.as_mut() {
-                Some(Active::Audyssey { mic, .. }) => (None, mic.take_session()),
-                Some(Active::Usb { sweep, .. }) => (sweep.take_raw_restore(), None),
-                Some(Active::Coreelec { sweep, .. }) => (sweep.take_raw_restore(), None),
-                None => (None, None),
+            let (raw, audy, mdsp) = match inner.active.as_mut() {
+                Some(Active::Audyssey { mic, .. }) => (None, mic.take_session(), Vec::new()),
+                Some(Active::Usb { sweep, .. }) => (sweep.take_raw_restore(), None, Vec::new()),
+                Some(Active::Coreelec { sweep, .. }) => (sweep.take_raw_restore(), None, sweep.take_minidsp_restore()),
+                None => (None, None, Vec::new()),
             };
-            (Self::view_of(&inner), raw, audy)
+            (Self::view_of(&inner), raw, audy, mdsp)
         };
         self.spawn_bg_restore(pending_raw).await;
         self.spawn_bg_audyssey_exit(pending_audyssey).await;
+        self.spawn_bg_minidsp_restore(pending_minidsp).await;
         view
     }
 
@@ -774,7 +816,7 @@ impl Controller {
     /// Kicks off non-blocking background AVR restoration / Audyssey exit so the
     /// graphs appear immediately while the receiver returns to normal.
     pub async fn review(&self) -> Result<ReviewData, String> {
-        let (set, title, pending_raw, pending_audyssey) = {
+        let (set, title, pending_raw, pending_audyssey, pending_minidsp) = {
             let mut inner = self.inner.lock().await;
             let mut set = match &inner.active {
                 Some(Active::Audyssey { mic, .. }) => mic.measurement_set(),
@@ -785,23 +827,24 @@ impl Controller {
             .map_err(|e| e.to_string())?;
             Self::enrich_set(&inner, &mut set);
             let title = inner.receiver.clone().unwrap_or_else(|| "Current session".into());
-            let (raw, audy) = match inner.active.as_mut() {
-                Some(Active::Audyssey { mic, .. }) => (None, mic.take_session()),
-                Some(Active::Usb { sweep, .. }) => (sweep.take_raw_restore(), None),
-                Some(Active::Coreelec { sweep, .. }) => (sweep.take_raw_restore(), None),
-                None => (None, None),
+            let (raw, audy, mdsp) = match inner.active.as_mut() {
+                Some(Active::Audyssey { mic, .. }) => (None, mic.take_session(), Vec::new()),
+                Some(Active::Usb { sweep, .. }) => (sweep.take_raw_restore(), None, Vec::new()),
+                Some(Active::Coreelec { sweep, .. }) => (sweep.take_raw_restore(), None, sweep.take_minidsp_restore()),
+                None => (None, None, Vec::new()),
             };
-            (set, title, raw, audy)
+            (set, title, raw, audy, mdsp)
         };
         self.spawn_bg_restore(pending_raw).await;
         self.spawn_bg_audyssey_exit(pending_audyssey).await;
+        self.spawn_bg_minidsp_restore(pending_minidsp).await;
         Ok(build_review(&set, title))
     }
 
     /// Write the set (positions renumbered), the chosen exports, and the USB captures.
     /// Releases the receiver in the background so saving never blocks the UI.
     pub async fn save(&self, dir: &Path, overwrite: bool, exports: &Exports) -> Result<SaveResult, String> {
-        let (res, pending_raw, pending_audyssey) = {
+        let (res, pending_raw, pending_audyssey, pending_minidsp) = {
             let mut inner = self.inner.lock().await;
             let (set, captures) = match &inner.active {
                 Some(Active::Audyssey { mic, .. }) => (mic.measurement_set(), Vec::new()),
@@ -818,16 +861,17 @@ impl Controller {
             let mut set = set.map_err(|e| e.to_string())?;
             Self::enrich_set(&inner, &mut set);
             let res = save(set, &inner.positions.renumbering(), dir, overwrite, &captures, &inner.failed, exports)?;
-            let (raw, audy) = match inner.active.as_mut() {
-                Some(Active::Audyssey { mic, .. }) => (None, mic.take_session()),
-                Some(Active::Usb { sweep, .. }) => (sweep.take_raw_restore(), None),
-                Some(Active::Coreelec { sweep, .. }) => (sweep.take_raw_restore(), None),
-                None => (None, None),
+            let (raw, audy, mdsp) = match inner.active.as_mut() {
+                Some(Active::Audyssey { mic, .. }) => (None, mic.take_session(), Vec::new()),
+                Some(Active::Usb { sweep, .. }) => (sweep.take_raw_restore(), None, Vec::new()),
+                Some(Active::Coreelec { sweep, .. }) => (sweep.take_raw_restore(), None, sweep.take_minidsp_restore()),
+                None => (None, None, Vec::new()),
             };
-            (res, raw, audy)
+            (res, raw, audy, mdsp)
         };
         self.spawn_bg_restore(pending_raw).await;
         self.spawn_bg_audyssey_exit(pending_audyssey).await;
+        self.spawn_bg_minidsp_restore(pending_minidsp).await;
         Ok(res)
     }
 
@@ -849,7 +893,9 @@ impl Controller {
             }
             Some(Active::Coreelec { mut sweep, .. }) => {
                 let pending = sweep.take_raw_restore();
+                let pending_mdsp = sweep.take_minidsp_restore();
                 self.spawn_bg_restore(pending).await;
+                self.spawn_bg_minidsp_restore(pending_mdsp).await;
                 sweep.close().await.map_err(|e| e.to_string())
             }
             None => Ok(()),

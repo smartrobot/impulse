@@ -8,4 +8,7 @@ publish.workspace = true
 
 [dependencies]
 tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ts-rs.workspace = true
 roxmltree = "0.21"

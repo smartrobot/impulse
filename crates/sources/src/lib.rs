@@ -12,6 +12,7 @@
 //!   mic records; the same primitives turn the capture into impulse responses.
 
 pub mod audyssey_mic;
+pub mod avr_control;
 pub mod avr_raw;
 pub mod coreelec_sweep;
 #[cfg(feature = "fake")]

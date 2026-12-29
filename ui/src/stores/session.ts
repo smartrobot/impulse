@@ -36,7 +36,7 @@ export const useSession = defineStore("session", () => {
     if (!listening) {
       listening = true;
       await onMeasureEvent((e) => {
-        if (e.kind === "progress") Object.assign(progress.value, { channel: e.channel, step: e.step });
+        if (e.kind === "progress") Object.assign(progress.value, { channel: e.channel || null, step: e.step });
         else if (e.kind === "level") progress.value.level = e.peak_dbfs;
         else progress.value.log.push(e.line);
       });

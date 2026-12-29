@@ -9,6 +9,7 @@ pub mod controller;
 pub mod dsp_api;
 pub mod forge;
 pub mod library;
+pub mod minidsp;
 pub mod positions;
 pub mod protocol;
 pub mod review;
@@ -125,6 +126,8 @@ pub fn run() {
             commands::install_app_url,
             commands::install_app_path,
             commands::link_app_dir,
+            commands::check_impulse_update,
+            commands::open_external_url,
             commands::check_app_updates,
             commands::refresh_app,
             commands::remove_app,
@@ -135,6 +138,9 @@ pub fn run() {
             commands::inspect_upload_file,
             commands::upload_audyssey,
             commands::upload_dirac,
+            commands::probe_minidsp,
+            commands::minidsp_status,
+            commands::upload_minidsp,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the Impulse app")

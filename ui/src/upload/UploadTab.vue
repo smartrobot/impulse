@@ -44,6 +44,33 @@ const fileError = ref<string | null>(null);
 const CROSSOVER_OPTIONS = [40, 60, 80, 90, 100, 110, 120, 150, 200, 250];
 const LPF_OPTIONS = [80, 90, 100, 110, 120, 150, 200, 250];
 
+// Audyssey/Denon speaker pairs that must share size and crossover in SET_SETDAT.
+const AUDYSSEY_STEREO_PAIRS: Record<string, string> = {
+  FL: "FR", FR: "FL",
+  SLA: "SRA", SRA: "SLA",
+  SBL: "SBR", SBR: "SBL",
+  FHL: "FHR", FHR: "FHL",
+  FWL: "FWR", FWR: "FWL",
+  TFL: "TFR", TFR: "TFL",
+  TML: "TMR", TMR: "TML",
+  TRL: "TRR", TRR: "TRL",
+  RHL: "RHR", RHR: "RHL",
+  FDL: "FDR", FDR: "FDL",
+  SDL: "SDR", SDR: "SDL",
+  BDL: "BDR", BDR: "BDL",
+  SHL: "SHR", SHR: "SHL",
+};
+
+function clampAudysseyDistance(v: number): number {
+  if (!Number.isFinite(v)) return 0;
+  return Math.round(Math.min(18, Math.max(0, v)) * 100) / 100;
+}
+
+function clampAudysseyTrim(v: number): number {
+  if (!Number.isFinite(v)) return 0;
+  return Math.round(Math.min(12, Math.max(-12, v)) * 2) / 2;
+}
+
 function fmtHz(hz: number): string {
   if (hz >= 19950) return "20 kHz";
   if (hz >= 1000) return `${(hz / 1000).toFixed(hz % 1000 === 0 ? 0 : 1)} kHz`;
@@ -160,7 +187,7 @@ const selectedDiracSlotInfo = computed(
 );
 
 const canStartUpload = computed(() => {
-  if (!rx.selected || !pkg.value || uploading.value || hasBlockingError.value) return false;
+  if (!rx.selected?.host || !pkg.value || uploading.value || hasBlockingError.value) return false;
   if (pkg.value.target === "dirac") {
     if (!diracName.value.trim()) return false;
     if (selectedDiracSlotInfo.value?.occupied && !diracReplace.value) return false;
@@ -169,7 +196,7 @@ const canStartUpload = computed(() => {
 });
 
 async function refreshAvrStatus() {
-  if (!rx.selected) {
+  if (!rx.selected?.host) {
     avrStatus.value = null;
     return;
   }
@@ -250,8 +277,8 @@ function buildAudysseyCompileOptions(): AudysseyCompileOptions {
     const isSub = id.startsWith("SW") || row.speaker_type === "E";
     channels[id] = {
       speaker_type: row.speaker_type,
-      distance_m: Number.isFinite(row.distance_m) ? row.distance_m : null,
-      trim_db: Number.isFinite(row.trim_db) ? row.trim_db : null,
+      distance_m: Number.isFinite(row.distance_m) ? clampAudysseyDistance(row.distance_m) : null,
+      trim_db: Number.isFinite(row.trim_db) ? clampAudysseyTrim(row.trim_db) : null,
       crossover_hz: isSub || row.speaker_type === "L" ? null : row.crossover_hz,
       midrange_compensation: isSub ? false : row.midrange_compensation,
       rolloff_hz: Number.isFinite(row.rolloff_hz) && row.rolloff_hz > 20 ? row.rolloff_hz : null,
@@ -346,6 +373,28 @@ function onSpeakerTypeChange(row: EditableChannelRow) {
   } else if (row.speaker_type === "S" && row.crossover_hz === null) {
     row.crossover_hz = 80;
   }
+  const partnerId = AUDYSSEY_STEREO_PAIRS[row.channel];
+  const partner = partnerId ? audyChannels.value[partnerId] : undefined;
+  if (partner && partner.speaker_type !== "E") {
+    partner.speaker_type = row.speaker_type;
+    partner.crossover_hz = row.crossover_hz;
+  }
+}
+
+function onCrossoverChange(row: EditableChannelRow) {
+  const partnerId = AUDYSSEY_STEREO_PAIRS[row.channel];
+  const partner = partnerId ? audyChannels.value[partnerId] : undefined;
+  if (partner && partner.speaker_type === "S") {
+    partner.crossover_hz = row.crossover_hz;
+  }
+}
+
+function onDistanceBlur(row: EditableChannelRow) {
+  row.distance_m = clampAudysseyDistance(row.distance_m);
+}
+
+function onTrimBlur(row: EditableChannelRow) {
+  row.trim_db = clampAudysseyTrim(row.trim_db);
 }
 
 function applyPreview(preview: UploadPackagePreview) {
@@ -715,9 +764,10 @@ function fmtDelta(fileVal: number | null, avrVal: number | null, decimals = 2): 
                         type="number"
                         step="0.01"
                         min="0"
-                        max="20"
+                        max="18"
                         class="num-input"
                         :aria-label="`${ch.channel} distance`"
+                        @blur="onDistanceBlur(audyChannels[ch.channel])"
                       />
                       <span v-if="fmtDelta(audyChannels[ch.channel].distance_m, avrChannelMap.get(ch.channel)?.distance_m ?? null, 2)" class="muted delta">
                         {{ fmtDelta(audyChannels[ch.channel].distance_m, avrChannelMap.get(ch.channel)?.distance_m ?? null, 2) }}
@@ -732,6 +782,7 @@ function fmtDelta(fileVal: number | null, avrVal: number | null, decimals = 2): 
                         max="12"
                         class="num-input"
                         :aria-label="`${ch.channel} trim`"
+                        @blur="onTrimBlur(audyChannels[ch.channel])"
                       />
                       <span v-if="fmtDelta(audyChannels[ch.channel].trim_db, avrChannelMap.get(ch.channel)?.level_db ?? null, 1)" class="muted delta">
                         {{ fmtDelta(audyChannels[ch.channel].trim_db, avrChannelMap.get(ch.channel)?.level_db ?? null, 1) }}
@@ -743,6 +794,7 @@ function fmtDelta(fileVal: number | null, avrVal: number | null, decimals = 2): 
                         v-model.number="audyChannels[ch.channel].crossover_hz"
                         class="mini-select"
                         :aria-label="`${ch.channel} crossover`"
+                        @change="onCrossoverChange(audyChannels[ch.channel])"
                       >
                         <option v-for="hz in CROSSOVER_OPTIONS" :key="hz" :value="hz">{{ hz }} Hz</option>
                       </select>

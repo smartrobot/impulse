@@ -760,6 +760,137 @@ pub fn check_min_impulse_version(min_required: Option<&str>) -> Result<(), Strin
     Ok(())
 }
 
+// =============================================================================
+// Impulse desktop app self-update check
+// =============================================================================
+
+const IMPULSE_RELEASES_LATEST_URL: &str =
+    "https://api.github.com/repos/smartrobot/impulse/releases/latest";
+
+/// Update status for the Impulse desktop application itself.
+#[derive(Debug, Clone, Serialize)]
+pub struct SelfUpdateInfo {
+    pub current_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_version: Option<String>,
+    pub update_available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
+}
+
+/// Check GitHub Releases for a newer version of Impulse.
+pub async fn check_self_update() -> Result<SelfUpdateInfo, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .user_agent(format!("Impulse/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let Some((json, _)) =
+        get_json_with_etag(&client, IMPULSE_RELEASES_LATEST_URL, None, Some("application/vnd.github+json")).await?
+    else {
+        return Ok(SelfUpdateInfo {
+            current_version: env!("CARGO_PKG_VERSION").to_string(),
+            latest_version: None,
+            update_available: false,
+            release_url: None,
+            download_url: None,
+            asset_name: None,
+            release_notes: None,
+            published_at: None,
+        });
+    };
+    Ok(parse_self_update_release(
+        env!("CARGO_PKG_VERSION"),
+        &json,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    ))
+}
+
+fn pick_platform_installer(
+    assets: &[(String, String)],
+    target_os: &str,
+    target_arch: &str,
+) -> Option<(String, String)> {
+    let find_matching = |pred: &dyn Fn(&str) -> bool| -> Option<(String, String)> {
+        assets
+            .iter()
+            .find(|(name, _)| pred(&name.to_ascii_lowercase()))
+            .cloned()
+    };
+    match target_os {
+        "windows" => find_matching(&|n| n.ends_with("-setup.exe") || n.ends_with(".exe"))
+            .or_else(|| find_matching(&|n| n.ends_with(".msi"))),
+        "macos" => {
+            if target_arch == "aarch64" {
+                find_matching(&|n| n.ends_with(".dmg") && (n.contains("aarch64") || n.contains("arm64")))
+                    .or_else(|| find_matching(&|n| n.ends_with(".dmg")))
+            } else {
+                find_matching(&|n| n.ends_with(".dmg") && (n.contains("x64") || n.contains("x86_64")))
+                    .or_else(|| find_matching(&|n| n.ends_with(".dmg")))
+            }
+        }
+        "linux" => find_matching(&|n| n.ends_with(".appimage"))
+            .or_else(|| find_matching(&|n| n.ends_with(".deb"))),
+        _ => None,
+    }
+}
+
+/// Parse a GitHub `/releases/latest` JSON payload into [`SelfUpdateInfo`] for a given OS/arch.
+pub fn parse_self_update_release(
+    current_version: &str,
+    json: &Value,
+    target_os: &str,
+    target_arch: &str,
+) -> SelfUpdateInfo {
+    let tag = json.get("tag_name").and_then(Value::as_str);
+    let latest_version = tag.map(strip_v_prefix).filter(|s| !s.is_empty()).map(str::to_string);
+    let update_available = is_newer_version(Some(current_version), latest_version.as_deref());
+    let release_url = json.get("html_url").and_then(Value::as_str).map(str::to_string);
+    let release_notes = json
+        .get("body")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let published_at = json.get("published_at").and_then(Value::as_str).map(str::to_string);
+
+    let mut assets = Vec::new();
+    if let Some(arr) = json.get("assets").and_then(Value::as_array) {
+        for item in arr {
+            if let (Some(name), Some(url)) = (
+                item.get("name").and_then(Value::as_str),
+                item.get("browser_download_url").and_then(Value::as_str),
+            ) {
+                assets.push((name.to_string(), url.to_string()));
+            }
+        }
+    }
+    let (asset_name, download_url) = match pick_platform_installer(&assets, target_os, target_arch) {
+        Some((name, url)) => (Some(name), Some(url)),
+        None => (None, release_url.clone()),
+    };
+
+    SelfUpdateInfo {
+        current_version: strip_v_prefix(current_version).to_string(),
+        latest_version,
+        update_available,
+        release_url,
+        download_url,
+        asset_name,
+        release_notes,
+        published_at,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -877,5 +1008,36 @@ mod tests {
         assert!(!is_newer_version(Some("2.0.0"), Some("1.9.9")));
         assert!(check_min_impulse_version(Some("0.1.0")).is_ok());
         assert!(check_min_impulse_version(Some("99.0.0")).is_err());
+    }
+
+    #[test]
+    fn self_update_picks_matching_platform_installer_and_compares_semver() {
+        let rel = json!({
+            "tag_name": "v0.1.4",
+            "html_url": "https://github.com/example/impulse/releases/tag/v0.1.4",
+            "body": "Bug fixes and improvements.",
+            "published_at": "2026-12-21T18:00:00Z",
+            "assets": [
+                { "name": "Impulse_0.1.4_x64-setup.exe", "browser_download_url": "https://example.com/win.exe" },
+                { "name": "Impulse_0.1.4_amd64.AppImage", "browser_download_url": "https://example.com/lin.AppImage" },
+                { "name": "Impulse_0.1.4_amd64.deb", "browser_download_url": "https://example.com/lin.deb" },
+                { "name": "Impulse_0.1.4_aarch64.dmg", "browser_download_url": "https://example.com/mac.dmg" }
+            ]
+        });
+
+        let win = parse_self_update_release("0.1.3", &rel, "windows", "x86_64");
+        assert!(win.update_available);
+        assert_eq!(win.latest_version.as_deref(), Some("0.1.4"));
+        assert_eq!(win.asset_name.as_deref(), Some("Impulse_0.1.4_x64-setup.exe"));
+        assert_eq!(win.download_url.as_deref(), Some("https://example.com/win.exe"));
+
+        let lin = parse_self_update_release("0.1.3", &rel, "linux", "x86_64");
+        assert_eq!(lin.asset_name.as_deref(), Some("Impulse_0.1.4_amd64.AppImage"));
+
+        let mac = parse_self_update_release("0.1.3", &rel, "macos", "aarch64");
+        assert_eq!(mac.asset_name.as_deref(), Some("Impulse_0.1.4_aarch64.dmg"));
+
+        let same = parse_self_update_release("0.1.4", &rel, "linux", "x86_64");
+        assert!(!same.update_available);
     }
 }

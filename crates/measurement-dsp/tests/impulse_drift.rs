@@ -137,3 +137,45 @@ fn a_turned_down_test_signal_is_added_back_in_the_impulse_response() {
     // One capture keeps one scale: building a set requires it.
     assert!(added.impulse_responses.iter().all(|ir| ir.scale == added.impulse_responses[0].scale));
 }
+
+#[test]
+fn analyze_with_known_drift_handles_two_slot_solo_capture_without_repeat() {
+    use avrcal_measurement_dsp::analyze_with_known_drift;
+
+    let samples = capture(2, 33.1, -50.0);
+    let input = CaptureInput {
+        samples,
+        sample_rate: RATE,
+        trigger_frame: 0,
+        sweep: sweep(),
+        speakers: vec![Speaker { name: "Front Left".into() }, Speaker { name: "Custom:SW1".into() }],
+        stimulus_gains_db: vec![(0, -12.0), (1, -22.0)],
+    };
+    let a = analyze_with_known_drift(&input, 33.1, &AnalysisConfig::default()).unwrap();
+    assert_eq!(a.report.impulse_responses.len(), 2);
+    assert_eq!(a.report.impulse_responses[0].name, "Front Left");
+    assert_eq!(a.report.impulse_responses[1].name, "Custom:SW1");
+    assert!((a.report.drift.drift_ppm - 33.1).abs() < 1e-9);
+    assert!(a.report.drift.impulse_snr_db > 35.0);
+    assert_eq!(a.report.impulse_responses[1].stimulus_gain_db, -22.0);
+    // Relative delay between slot 0 and slot 1 should stay sub-sample (~0 ms) on the known drift.
+    let delay_ms = a.report.channel_timing.bands[0].channels[1].relative_peak_delay_ms;
+    assert!(delay_ms.abs() < 0.25, "expected ~0 ms relative delay, got {delay_ms} ms");
+}
+
+#[test]
+fn analyze_with_known_drift_rejects_pure_noise() {
+    use avrcal_measurement_dsp::analyze_with_known_drift;
+
+    let samples: Vec<f32> = noise(4 * RATE as usize, 9).into_iter().map(|v| (v * 1e-4) as f32).collect();
+    let input = CaptureInput {
+        samples,
+        sample_rate: RATE,
+        trigger_frame: RATE as u64,
+        sweep: sweep(),
+        speakers: vec![Speaker { name: "Front Left".into() }, Speaker { name: "Custom:SW1".into() }],
+        stimulus_gains_db: vec![],
+    };
+    let err = analyze_with_known_drift(&input, 33.0, &AnalysisConfig::default()).unwrap_err();
+    assert!(matches!(err, AnalysisError::CorrectedCheckFailed { .. }), "got {err}");
+}

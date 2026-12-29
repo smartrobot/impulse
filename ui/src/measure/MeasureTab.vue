@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Guided 4-step IMPULSE measurement workflow:
-//   1. Receiver → 2. Method & Pattern → 3. Guided Capture (Room Map) → 4. Review & Save
+//   1. System → 2. Method & Pattern → 3. Guided Capture → 4. Review & Save
 import { computed, onMounted, ref, watch } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import Button from "primevue/button";
@@ -10,8 +10,11 @@ import { api, AUDYSSEY_PORT, errorText, type Exports, type ReviewData } from "..
 import { useDialog } from "../dialog/useDialog";
 import { useSession } from "../stores/session";
 import { useReceivers } from "../stores/receivers";
+import { useMiniDsp } from "../stores/minidsp";
 import { useApps } from "../stores/apps";
 import ReceiverPanel from "./ReceiverPanel.vue";
+import MiniDspWiringPanel from "./MiniDspWiringPanel.vue";
+import MiniDspRawGoalPanel from "./MiniDspRawGoalPanel.vue";
 import MicChoice from "./MicChoice.vue";
 import UsbSetup from "./UsbSetup.vue";
 import CoreelecSetup from "./CoreelecSetup.vue";
@@ -30,9 +33,12 @@ type Stage = "receiver" | "setup" | "capture" | "review" | "saved";
 const { confirm, alert } = useDialog();
 const session = useSession();
 const rx = useReceivers();
+const mdsp = useMiniDsp();
 const appsStore = useApps();
 
 const stage = ref<Stage>("receiver");
+const dspExpanded = ref(false);
+const changingReceiver = ref(false);
 const goal = ref<"raw" | "post_eq">("raw");
 const mic = ref<"audyssey" | "usb" | "coreelec" | null>(null);
 const patternId = ref<PatternId>("single");
@@ -77,6 +83,11 @@ const remainingInPattern = computed(() => {
 });
 
 const hasMeasuredPosition = computed(() => (session.view?.positions.length ?? 0) > 0);
+const hasAutoRawBypass = computed(() => {
+  const r = rx.selected;
+  if (!r) return false;
+  return !r.brand || r.brand === "denon_marantz" || r.audyssey_port !== null;
+});
 
 const displayChannels = computed(() =>
   session.view?.channels.length ? session.view.channels : rx.speakers,
@@ -122,7 +133,12 @@ onMounted(async () => {
     mic.value = session.isCoreelec ? "coreelec" : session.isUsb ? "usb" : "audyssey";
     const done = session.view!.positions;
     if (done.length > 1) patternId.value = done.length <= 3 ? "multi3" : done.length <= 6 ? "multi6" : "multi8";
-    focus.value = session.view!.next_position === null && done.length ? done[done.length - 1].position : null;
+    const failedPos = done.find((p) => p.state === "failed");
+    focus.value = failedPos
+      ? failedPos.position
+      : session.view!.next_position === null && done.length
+        ? done[done.length - 1].position
+        : null;
   }
 });
 
@@ -137,10 +153,32 @@ watch(
   },
 );
 
-function receiverChosen() {
+const hasMiniDsp = computed(() => mdsp.units.length > 0);
+const requiresCoreelecForMiniDsp = computed(() => goal.value === "raw" && hasMiniDsp.value && mdsp.usesDedicatedPreset);
+const systemProgram = computed(() => mdsp.buildProgram(rx.speakers));
+const compactReceiverBar = computed(
+  () => !!rx.selected && (mdsp.rig.length > 0 || dspExpanded.value) && !changingReceiver.value,
+);
+
+function receiverChosen(r: { audyssey_port: number | null; dirac_port: number | null }) {
   if (session.active) return;
+  changingReceiver.value = false;
+  if (r.audyssey_port === null && r.dirac_port === null) {
+    mic.value = "coreelec";
+  }
+}
+
+function continueToSetup() {
+  if (!rx.selected) return;
+  if (requiresCoreelecForMiniDsp.value || (rx.selected.audyssey_port === null && rx.selected.dirac_port === null)) {
+    mic.value = "coreelec";
+  }
   stage.value = "setup";
 }
+
+watch(requiresCoreelecForMiniDsp, (required) => {
+  if (required) mic.value = "coreelec";
+});
 
 async function startAudysseyCapture() {
   if (!rx.selected || session.active || startingAudyssey.value) return;
@@ -364,23 +402,25 @@ function clickStep(id: Stage) {
 }
 
 const STEP_ITEMS: { id: Stage; num: number; label: string }[] = [
-  { id: "receiver", num: 1, label: "Receiver" },
+  { id: "receiver", num: 1, label: "System" },
   { id: "setup", num: 2, label: "Method & Pattern" },
   { id: "capture", num: 3, label: "Guided Capture" },
   { id: "review", num: 4, label: "Review & Save" },
 ];
 
-const stageRank = (s: Stage) => (s === "receiver" ? 1 : s === "setup" ? 2 : s === "capture" ? 3 : 4);
+const stageRank = (s: Stage) =>
+  s === "receiver" ? 1 : s === "setup" ? 2 : s === "capture" ? 3 : 4;
 </script>
 
 <template>
   <section class="workflow" data-testid="measure-panel">
-    <!-- Top 4-Step Guided Workflow Stepper -->
+    <!-- Top 5-Step Guided Workflow Stepper -->
     <nav class="stepper" aria-label="Calibration workflow steps">
       <div class="steps-track">
         <button
           v-for="item in STEP_ITEMS"
           :key="item.id"
+          :data-testid="`step-${item.id}`"
           :class="[
             'step-chip',
             {
@@ -404,7 +444,7 @@ const stageRank = (s: Stage) => (s === "receiver" ? 1 : s === "setup" ? 2 : s ==
 
       <div class="stepper-actions">
         <span v-if="rx.selected && stage !== 'receiver'" class="rx-pill mono">
-          {{ rx.selected.model ?? rx.selected.host }}{{ displayLayoutTag ? ` · ${displayLayoutTag}` : "" }}
+          {{ rx.selected.model ?? rx.selected.host }}{{ displayLayoutTag ? ` · ${displayLayoutTag}` : "" }}{{ mdsp.units.length ? ` · +${mdsp.units.length} MiniDSP` : "" }}
         </span>
         <Button
           v-if="!session.active && stage !== 'review'"
@@ -429,24 +469,73 @@ const stageRank = (s: Stage) => (s === "receiver" ? 1 : s === "setup" ? 2 : s ==
       </div>
     </nav>
 
-    <!-- STAGE 1: SELECT AVR -->
-    <div v-show="stage === 'receiver'" class="stage-pane">
-      <div class="card stage-card">
-        <ReceiverPanel :locked="session.active" @select="receiverChosen" />
-        <div v-if="rx.selected" class="stage-footer">
-          <Button label="Continue to Method & Pattern →" @click="stage = 'setup'" />
+    <!-- STAGE 1: SYSTEM (RECEIVER + OPTIONAL EXTERNAL MINIDSP WIRING) -->
+    <div v-show="stage === 'receiver'" class="stage-pane" data-testid="system-stage">
+      <!-- Compact Receiver Summary Bar when MiniDSP wiring is expanded -->
+      <div v-if="compactReceiverBar && rx.selected" class="card rx-summary-bar">
+        <div class="rx-sum-left">
+          <span class="dot-ok" />
+          <span class="muted small">Receiver</span>
+          <span class="mono small">
+            {{ rx.selected.model ?? rx.selected.host }}<template v-if="rx.layoutTag"> · {{ rx.layoutTag }} detected</template><template v-if="rx.speakers.length">: {{ rx.speakers.join(", ") }}</template>
+          </span>
         </div>
+        <Button label="Change" severity="secondary" text size="small" @click="changingReceiver = true" />
+      </div>
+
+      <div v-show="!compactReceiverBar" class="card">
+        <ReceiverPanel :locked="session.active" :layout-tag="rx.layoutTag" @select="receiverChosen" />
+      </div>
+
+      <MiniDspWiringPanel
+        v-if="rx.selected"
+        v-model:expanded="dspExpanded"
+        :avr-channels="rx.speakers"
+      />
+
+      <div v-if="rx.selected" class="card system-footer" data-testid="system-footer">
+        <div class="footer-status">
+          <span class="dot-ok" />
+          <span v-if="systemProgram.finalChannels.length" class="small">
+            <template v-if="hasMiniDsp">
+              <span class="mono">Will measure {{ systemProgram.finalChannels.length }} channels: {{ systemProgram.finalChannels.join(", ") }}</span>
+              <span v-if="systemProgram.mutedLabels.length" class="muted"> · Muted in sweep: {{ systemProgram.mutedLabels.join(", ") }}</span>
+            </template>
+            <template v-else>
+              <span class="muted">Ready to measure </span>
+              <strong>{{ systemProgram.finalChannels.length }} channels</strong>
+              <span class="muted"> on {{ rx.selected.model ?? rx.selected.host }} ({{ systemProgram.finalChannels.join(", ") }})</span>
+            </template>
+          </span>
+          <span v-else class="muted small">
+            Ready with <strong>{{ rx.selected.model ?? rx.selected.host }}</strong>
+          </span>
+          <Tag v-if="systemProgram.warnings.length" severity="warn" :value="systemProgram.warnings[0]" />
+        </div>
+        <Button
+          label="Continue to Method & Pattern →"
+          data-testid="system-continue"
+          @click="continueToSetup"
+        />
       </div>
     </div>
 
-    <!-- STAGE 2: CALIBRATION GOAL, METHOD, PATTERN & SETUP -->
+    <!-- STAGE 2: GOAL, METHOD, PATTERN & SETUP -->
     <div v-if="rx.selected" v-show="stage === 'setup'" class="stage-pane">
       <div class="setup-stack">
-        <!-- Workflow Goal: Raw Calibration vs Post-EQ Verification (no confusing checkboxes!) -->
+        <!-- Unified Measurement Goal: Raw Calibration vs Post-EQ Verification (controls AVR + MiniDSP together) -->
         <div class="card goal-card">
           <div class="pattern-head">
             <h2>Measurement Goal</h2>
-            <small class="muted">Raw calibration bypasses AVR EQ &amp; bass management automatically; Post-EQ measures your active setup untouched.</small>
+            <small class="muted">
+              {{
+                hasMiniDsp
+                  ? "Choose whether to capture an uncalibrated room baseline or verify your existing calibration across both AVR and MiniDSP."
+                  : hasAutoRawBypass
+                    ? "Raw calibration bypasses AVR EQ & bass management automatically; Post-EQ measures your active setup untouched."
+                    : "For raw calibration, set your AVR to Pure Direct / EQ Off before measuring; for Post-EQ, leave your active calibration enabled."
+              }}
+            </small>
           </div>
           <div class="choices">
             <Button
@@ -459,7 +548,13 @@ const stageRank = (s: Stage) => (s === "receiver" ? 1 : s === "setup" ? 2 : s ==
               @click="goal = 'raw'"
             >
               <strong>Raw Room Calibration</strong>
-              <small class="muted">Bypasses AVR EQ, crossovers &amp; trims during sweeps and restores them after.</small>
+              <small class="muted">
+                {{
+                  hasAutoRawBypass
+                    ? "AVR EQ & bass management are bypassed automatically so IMPULSE measures your true room response."
+                    : "Measure with Room EQ off / Pure Direct enabled on your receiver."
+                }}
+              </small>
             </Button>
             <Button
               data-testid="goal-post-eq"
@@ -471,9 +566,17 @@ const stageRank = (s: Stage) => (s === "receiver" ? 1 : s === "setup" ? 2 : s ==
               @click="goal = 'post_eq'; mic = 'coreelec'"
             >
               <strong>Post-EQ Verification</strong>
-              <small class="muted">Measures your active calibration untouched over HDMI.</small>
+              <small class="muted">
+                {{
+                  hasMiniDsp
+                    ? "Both your AVR and MiniDSP active calibrations are measured untouched to verify final results."
+                    : "Measures your active calibration untouched over HDMI."
+                }}
+              </small>
             </Button>
           </div>
+
+          <MiniDspRawGoalPanel v-if="goal === 'raw' && hasMiniDsp" />
         </div>
 
         <div class="card">
@@ -481,6 +584,8 @@ const stageRank = (s: Stage) => (s === "receiver" ? 1 : s === "setup" ? 2 : s ==
             :receiver="rx.selected"
             :selected="mic"
             :goal="goal"
+            :has-mini-dsp="hasMiniDsp"
+            :requires-coreelec-for-mini-dsp="requiresCoreelecForMiniDsp"
             :locked="session.active"
             @audyssey="mic = 'audyssey'"
             @usb="mic = 'usb'"
@@ -534,9 +639,9 @@ const stageRank = (s: Stage) => (s === "receiver" ? 1 : s === "setup" ? 2 : s ==
         />
 
         <div class="stage-footer">
-          <Button label="← Back to Receiver" severity="secondary" text @click="stage = 'receiver'" />
+          <Button label="← Back to System" severity="secondary" text @click="stage = 'receiver'" />
           <Button
-            v-if="goal === 'raw' && mic === 'audyssey'"
+            v-if="goal === 'raw' && mic === 'audyssey' && !requiresCoreelecForMiniDsp"
             data-testid="start-audyssey"
             label="Start Guided Capture →"
             icon="pi pi-arrow-right"
@@ -619,47 +724,60 @@ const stageRank = (s: Stage) => (s === "receiver" ? 1 : s === "setup" ? 2 : s ==
             </Message>
             <Message v-for="w in focused.report.warnings" :key="w" severity="warn" :closable="false">{{ w }}</Message>
 
-            <p v-if="remainingInPattern > 0 && session.view.next_position !== null" class="move-hint">
+            <p v-if="focused.state === 'failed'" class="muted small">
+              Fix the issue above, then re-measure Position {{ focused.position + 1 }}.
+            </p>
+            <p v-else-if="remainingInPattern > 0 && session.view.next_position !== null" class="move-hint">
               <strong>Next:</strong> Move mic to Position {{ session.view.next_position + 1 }} ({{ pattern.points[session.view.next_position]?.shortLabel ?? "next spot" }}) — {{ remainingInPattern }} remaining in your {{ pattern.name }} pattern.
             </p>
-            <p v-else-if="focused.state !== 'failed'" class="muted small">
+            <p v-else class="muted small">
               {{ pattern.count === 1 ? "Position 1 captured." : `All ${pattern.count} positions captured.` }}
             </p>
 
             <div class="actions">
               <Button
-                v-if="session.view.next_position !== null && remainingInPattern > 0"
-                data-testid="add-position"
-                :label="`Move to position ${session.view.next_position + 1}`"
-                icon="pi pi-arrow-right"
-                :disabled="!session.canMeasureNext"
-                @click="focus = null"
-              />
-              <Button
-                v-else-if="session.view.can_finish"
-                data-testid="go-review"
-                label="Review Graphs & Save →"
-                icon="pi pi-chart-line"
-                :loading="loadingReview"
-                @click="enterReview"
-              />
-              <Button
-                v-if="session.view.next_position !== null && remainingInPattern === 0"
-                data-testid="add-position"
-                :label="`Add position ${session.view.next_position + 1}`"
-                icon="pi pi-plus"
-                severity="secondary"
-                outlined
-                :disabled="!session.canMeasureNext"
-                @click="focus = null"
-              />
-              <Button
+                v-if="focused.state === 'failed'"
                 :data-testid="`remeasure-${focused.position}`"
-                label="Re-measure"
-                severity="secondary"
+                :label="`Re-measure position ${focused.position + 1}`"
+                icon="pi pi-refresh"
                 :disabled="session.busy || !!session.view.ended || (session.view.kind === 'audyssey' && focused.position > 0 && session.view.next_position === null)"
                 @click="measure(focused.position)"
               />
+              <template v-else>
+                <Button
+                  v-if="session.view.next_position !== null && remainingInPattern > 0"
+                  data-testid="add-position"
+                  :label="`Move to position ${session.view.next_position + 1}`"
+                  icon="pi pi-arrow-right"
+                  :disabled="!session.canMeasureNext"
+                  @click="focus = null"
+                />
+                <Button
+                  v-else-if="session.view.can_finish"
+                  data-testid="go-review"
+                  label="Review Graphs & Save →"
+                  icon="pi pi-chart-line"
+                  :loading="loadingReview"
+                  @click="enterReview"
+                />
+                <Button
+                  v-if="session.view.next_position !== null && remainingInPattern === 0"
+                  data-testid="add-position"
+                  :label="`Add position ${session.view.next_position + 1}`"
+                  icon="pi pi-plus"
+                  severity="secondary"
+                  outlined
+                  :disabled="!session.canMeasureNext"
+                  @click="focus = null"
+                />
+                <Button
+                  :data-testid="`remeasure-${focused.position}`"
+                  label="Re-measure"
+                  severity="secondary"
+                  :disabled="session.busy || !!session.view.ended || (session.view.kind === 'audyssey' && focused.position > 0 && session.view.next_position === null)"
+                  @click="measure(focused.position)"
+                />
+              </template>
               <Button v-if="focused.position !== 0" :data-testid="`delete-${focused.position}`" label="Delete" severity="danger" text :disabled="session.busy" @click="remove(focused.position)" />
             </div>
           </template>
@@ -675,6 +793,16 @@ const stageRank = (s: Stage) => (s === "receiver" ? 1 : s === "setup" ? 2 : s ==
             <p v-if="session.usesUsbMic && session.view.level_db !== null" class="muted small" data-testid="level-set">
               Level check: sweeps at {{ session.view.level_db }} dB{{ session.view.stimulus_gains.length ? `, test signal ${session.view.stimulus_gains.map(([i, d]) => `${session.view?.channels[i] ?? `speaker ${i + 1}`}: ${d} dB`).join(", ")}` : "" }}.
             </p>
+            <div v-if="session.view.minidsp_levels?.length" class="minidsp-level-summary" data-testid="minidsp-level-summary">
+              <div v-for="m in session.view.minidsp_levels" :key="`${m.unit_id}-${m.output_index}`" class="mdsp-lv-row mono small">
+                <strong>{{ m.label }}</strong>
+                <span class="muted">{{ m.peak_dbfs.toFixed(1) }} dBFS ({{ m.deviation_db >= 0 ? "+" : "" }}{{ m.deviation_db.toFixed(1) }} dB vs ref)</span>
+                <span>
+                  Gain: {{ m.applied_gain_db >= 0 ? "+" : "" }}{{ m.applied_gain_db.toFixed(1) }} dB
+                  {{ m.written_to_hardware ? `on ${m.unit_name} Out ${m.output_index + 1}${m.preset ? ` (Preset ${m.preset})` : ""}` : "(digital trim)" }}
+                </span>
+              </div>
+            </div>
             <ul class="steps">
               <li v-for="s in steps(session.view.next_position)" :key="s">{{ s }}</li>
             </ul>
@@ -842,8 +970,32 @@ const stageRank = (s: Stage) => (s === "receiver" ? 1 : s === "setup" ? 2 : s ==
 
 .stage-pane { display: grid; gap: 14px; }
 .stage-card { display: grid; gap: 14px; max-width: 820px; }
+.rx-summary-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+}
+.rx-sum-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dot-ok {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--imp-green);
+  flex-shrink: 0;
+}
+.system-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.footer-status { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.goal-card { display: grid; gap: 14px; }
 .setup-stack { display: grid; gap: 14px; }
-.stage-footer { display: flex; justify-content: flex-end; gap: 8px; }
+.stage-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 
 /* Pattern picker */
 .pattern-card { display: grid; gap: 10px; }
@@ -929,6 +1081,20 @@ const stageRank = (s: Stage) => (s === "receiver" ? 1 : s === "setup" ? 2 : s ==
   background: var(--imp-surface-2);
   border: 1px solid var(--imp-border);
   color: var(--imp-muted);
+}
+.minidsp-level-summary {
+  display: grid;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--imp-surface-2);
+  border: 1px solid var(--imp-border);
+}
+.mdsp-lv-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: baseline;
 }
 .small { font-size: 0.82rem; }
 </style>

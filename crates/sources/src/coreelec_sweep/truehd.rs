@@ -376,6 +376,89 @@ pub fn build_atmos_mka_for_layout(clip_dir: &Path, speaker_codes: &[String]) -> 
     Ok(build_atmos_sweep_plan(clip_dir, speaker_codes)?.wav_bytes)
 }
 
+/// Build a 2-slot TrueHD Atmos `.mka` sweep for isolating one external DSP output
+/// (`[ref_code, target_source_code]`, reusing the main pass's clock drift),
+/// matching [`build_atmos_sweep_plan`]'s exact `SweepInfo` and digital scale.
+pub fn build_atmos_solo_plan(
+    clip_dir: &Path,
+    ref_code: &str,
+    target_source_code: &str,
+    output_label: &str,
+) -> Result<SweepPlan, String> {
+    let codes = vec![ref_code.to_string(), target_source_code.to_string()];
+    let mut cache: HashMap<String, Vec<u8>> = HashMap::new();
+    let mut load = |code: &str| -> Result<(), String> {
+        if cache.contains_key(code) {
+            return Ok(());
+        }
+        let mapped = if code.starts_with("SW") { "LFE" } else { code };
+        for ext in ["mlp", "thd"] {
+            let p = clip_dir.join(format!("{mapped}.{ext}"));
+            if p.is_file() {
+                let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+                cache.insert(code.to_string(), bytes);
+                return Ok(());
+            }
+        }
+        Err(format!("missing Atmos clip for {code:?} ({mapped}.mlp or {mapped}.thd) in {}", clip_dir.display()))
+    };
+
+    load("silence")?;
+    for c in &codes {
+        load(c)?;
+    }
+
+    let sil = cache["silence"].as_slice();
+    let sil_frames = parse_access_units(sil)?.len() * SAMPLES_PER_AU_48K as usize;
+    let first_clip = cache[&codes[0]].as_slice();
+    let sweep_clip_frames = parse_access_units(first_clip)?.len() * SAMPLES_PER_AU_48K as usize;
+    if sweep_clip_frames < ATMOS_SWEEP_LENGTH as usize + ATMOS_CLIP_LEAD_FRAMES * 2 {
+        return Err(format!(
+            "Atmos sweep clip {} has {sweep_clip_frames} frames, expected >= {}",
+            codes[0],
+            ATMOS_SWEEP_LENGTH as usize + ATMOS_CLIP_LEAD_FRAMES * 2
+        ));
+    }
+
+    let seq: Vec<&[u8]> = vec![sil, sil, first_clip, sil, cache[&codes[1]].as_slice(), sil];
+    let (_raw, aus) = splice_clips(&seq)?;
+    let total_frames = aus.len() * SAMPLES_PER_AU_48K as usize;
+    let mka = mux_truehd_mka(&aus, 8, SAMPLE_RATE);
+
+    let lead_silence_frames = 2 * sil_frames + ATMOS_CLIP_LEAD_FRAMES;
+    let slot_stride_frames = sweep_clip_frames + sil_frames;
+    let sweep = SweepInfo {
+        samplerate: SAMPLE_RATE as f64,
+        start_freq: 10.0,
+        end_freq: 22_000.0,
+        length: ATMOS_SWEEP_LENGTH as u64,
+        silence: (slot_stride_frames - ATMOS_SWEEP_LENGTH as usize) as u64,
+    };
+
+    let ref_name = speaker_name_for_code(ref_code);
+    let label_name = format!("Custom:{output_label}");
+    let gain_for = |code: &str| {
+        if code == "LFE" || code.starts_with("SW") { ATMOS_LFE_LEVEL_DBFS } else { ATMOS_MAIN_LEVEL_DBFS }
+    };
+    let safe_slug: String = output_label
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+
+    Ok(SweepPlan {
+        wav_bytes: mka,
+        media_filename: format!("solo_{safe_slug}.mka"),
+        content_type: "audio/x-matroska".into(),
+        layout: Layout::Surround71,
+        sweep,
+        lead_silence_frames,
+        total_frames,
+        speakers: vec![ref_name.clone(), label_name.clone()],
+        slot_names: vec![ref_name, label_name],
+        stimulus_gains_db: vec![(0, gain_for(ref_code)), (1, gain_for(target_source_code))],
+    })
+}
+
 /// Build a compact Dolby TrueHD Atmos level-check probe `.mka` containing only
 /// Center (if present, else speaker 0 / Front Left) and Subwoofer (if present),
 /// without splicing the full layout or a repeat slot.
@@ -470,6 +553,21 @@ pub fn build_atmos_level_probe_plan(clip_dir: &Path, speaker_codes: &[String]) -
         stimulus_gains_db,
     };
     Ok((plan, real_indices))
+}
+
+/// Build a single-channel Dolby TrueHD Atmos level probe `.mka` for `source_code`.
+pub fn build_atmos_single_channel_probe_plan(
+    clip_dir: &Path,
+    source_code: &str,
+    label: &str,
+) -> Result<SweepPlan, String> {
+    let codes = vec![source_code.to_string()];
+    let (mut plan, _) = build_atmos_level_probe_plan(clip_dir, &codes)?;
+    let safe_slug: String = label.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    plan.media_filename = format!("level_probe_{safe_slug}.mka");
+    plan.speakers = vec![label.to_string()];
+    plan.slot_names = vec![label.to_string()];
+    Ok(plan)
 }
 
 /// Wrap spliced TrueHD access units into a valid Matroska (`.mka`) container

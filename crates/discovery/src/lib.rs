@@ -1,7 +1,14 @@
-//! SSDP discovery (DIRAC_PROTOCOL.md §2). A receiver publishes separate UPnP
-//! descriptions: a Dirac one (`urn:schemas-dirac-com:diracio:2`, `X_port` =
-//! DiracIO gRPC, `X_rest_api` = REST) and a HEOS one (`X_AudysseyPort`).
-//! Ports must be rediscovered after a restart.
+//! Multi-brand AVR network discovery:
+//! - SSDP / UPnP (`urn:schemas-dirac-com:diracio:2`, HEOS `X_AudysseyPort`,
+//!   and UPnP manufacturer/model identification for Denon, Marantz, Yamaha,
+//!   Onkyo, Integra, Pioneer, Arcam, Anthem, and NAD)
+//! - eISCP UDP discovery (`:60128`) for Onkyo, Integra, and Pioneer
+//! - Direct protocol probing on manual IP lookup (Yamaha YXC, Anthem `:14999`,
+//!   Arcam `:50000`, NAD BluOS `:11000`, eISCP `:60128`)
+
+pub mod protocols;
+
+pub use protocols::{Brand, ControlProtocol};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -21,23 +28,56 @@ pub struct Receiver {
     pub host: IpAddr,
     pub name: Option<String>,
     pub model: Option<String>,
+    pub manufacturer: Option<String>,
+    pub brand: Brand,
     /// DiracIO gRPC port (`X_port`).
     pub dirac_port: Option<u16>,
     /// Dirac REST port (`X_rest_api`).
     pub dirac_rest_port: Option<u16>,
     /// `X_AudysseyPort` from the HEOS description, if published.
     pub audyssey_port: Option<u16>,
+    /// Native IP control protocol, if detected.
+    pub control_protocol: Option<ControlProtocol>,
+    /// Native IP control port (e.g. `23`, `60128`, `80`, `14999`, `50000`, `11000`).
+    pub control_port: Option<u16>,
     /// Description URLs read.
     pub descriptions: Vec<String>,
 }
 
 impl Receiver {
     pub fn new(host: IpAddr) -> Self {
-        Self { host, name: None, model: None, dirac_port: None, dirac_rest_port: None, audyssey_port: None, descriptions: Vec::new() }
+        Self {
+            host,
+            name: None,
+            model: None,
+            manufacturer: None,
+            brand: Brand::Unknown,
+            dirac_port: None,
+            dirac_rest_port: None,
+            audyssey_port: None,
+            control_protocol: None,
+            control_port: None,
+            descriptions: Vec::new(),
+        }
     }
 
     pub fn dirac_address(&self) -> Option<String> {
         self.dirac_port.map(|p| format!("{}:{p}", self.host))
+    }
+
+    fn apply_hit(&mut self, hit: protocols::ProbeHit) {
+        if self.brand == Brand::Unknown || hit.brand != Brand::Unknown {
+            self.brand = hit.brand;
+        }
+        self.manufacturer = self.manufacturer.take().or(hit.manufacturer);
+        if hit.model.is_some() {
+            self.model = hit.model;
+        }
+        if self.name.is_none() {
+            self.name = hit.name;
+        }
+        self.control_protocol = Some(hit.control_protocol);
+        self.control_port = Some(hit.control_port);
     }
 }
 
@@ -46,6 +86,7 @@ impl Receiver {
 pub struct Description {
     pub friendly_name: Option<String>,
     pub model_name: Option<String>,
+    pub manufacturer: Option<String>,
     pub dirac_port: Option<u16>,
     pub dirac_rest_port: Option<u16>,
     pub audyssey_port: Option<u16>,
@@ -66,6 +107,7 @@ pub fn parse_description(xml: &str) -> Result<Description, roxmltree::Error> {
     Ok(Description {
         friendly_name: find(Some(UPNP_NS), "friendlyName").map(str::to_string),
         model_name: find(Some(UPNP_NS), "modelName").map(str::to_string),
+        manufacturer: find(Some(UPNP_NS), "manufacturer").map(str::to_string),
         dirac_port: port(find(Some(DIRAC_NS), "X_port")),
         dirac_rest_port: port(find(Some(DIRAC_NS), "X_rest_api")),
         // Namespace not established; accept the local name anywhere.
@@ -147,7 +189,8 @@ impl Options {
     }
 }
 
-/// Search, read every advertised description, merge by host.
+/// Search via SSDP + eISCP + brand-specific IP probes, read every advertised
+/// description, and merge by host.
 pub async fn discover(opts: &Options) -> std::io::Result<Vec<Receiver>> {
     let sock = UdpSocket::bind(opts.bind).await?;
     // One unreachable target (e.g. no multicast route) must not stop the others.
@@ -166,23 +209,53 @@ pub async fn discover(opts: &Options) -> std::io::Result<Vec<Receiver>> {
     if !sent_any {
         return Err(last_err.unwrap_or_else(|| std::io::Error::other("no search targets")));
     }
-    let mut locations: BTreeSet<(IpAddr, String)> = BTreeSet::new();
-    let deadline = Instant::now() + opts.listen;
-    let mut buf = vec![0u8; 65535];
-    while let Ok(r) = tokio::time::timeout_at(deadline, sock.recv_from(&mut buf)).await {
-        // ICMP port-unreachable after a unicast probe surfaces here on some
-        // platforms (Windows); keep listening.
-        let Ok((n, from)) = r else { continue };
-        if opts.only_host.is_some_and(|h| h != from.ip()) {
-            continue;
+
+    // Run LAN eISCP broadcast (Onkyo / Integra / Pioneer) in parallel with SSDP
+    // unless the caller targeted a custom local test socket.
+    let run_lan_probes = opts.only_host.is_some() || opts.targets.contains(&SSDP_MULTICAST);
+    let eiscp_fut = async {
+        if run_lan_probes && opts.only_host.is_none() {
+            protocols::discover_eiscp(
+                opts.bind,
+                None,
+                None,
+                opts.listen.min(Duration::from_millis(1200)),
+            )
+            .await
+        } else {
+            Vec::new()
         }
-        if let Some(loc) = parse_location(&buf[..n]) {
-            // Only follow descriptions served by the responder itself.
-            if split_http_url(&loc).is_some_and(|(h, _, _)| h.parse::<IpAddr>().ok() == Some(from.ip())) {
-                locations.insert((from.ip(), loc));
+    };
+    let host_probes_fut = async {
+        if let Some(ip) = opts.only_host {
+            protocols::probe_host_protocols(ip, Duration::from_millis(1200)).await
+        } else {
+            Vec::new()
+        }
+    };
+    let ssdp_fut = async {
+        let mut locations: BTreeSet<(IpAddr, String)> = BTreeSet::new();
+        let deadline = Instant::now() + opts.listen;
+        let mut buf = vec![0u8; 65535];
+        while let Ok(r) = tokio::time::timeout_at(deadline, sock.recv_from(&mut buf)).await {
+            // ICMP port-unreachable after a unicast probe surfaces here on some
+            // platforms (Windows); keep listening.
+            let Ok((n, from)) = r else { continue };
+            if opts.only_host.is_some_and(|h| h != from.ip()) {
+                continue;
+            }
+            if let Some(loc) = parse_location(&buf[..n]) {
+                // Only follow descriptions served by the responder itself.
+                if split_http_url(&loc).is_some_and(|(h, _, _)| h.parse::<IpAddr>().ok() == Some(from.ip())) {
+                    locations.insert((from.ip(), loc));
+                }
             }
         }
-    }
+        locations
+    };
+
+    let (locations, eiscp_hits, direct_hits) = tokio::join!(ssdp_fut, eiscp_fut, host_probes_fut);
+
     let mut by_host: BTreeMap<IpAddr, Receiver> = BTreeMap::new();
     for (host, url) in locations {
         let Ok(xml) = http_get(&url, 1 << 20, Duration::from_secs(3)).await else { continue };
@@ -192,12 +265,59 @@ pub async fn discover(opts: &Options) -> std::io::Result<Vec<Receiver>> {
         r.dirac_port = r.dirac_port.or(d.dirac_port);
         r.dirac_rest_port = r.dirac_rest_port.or(d.dirac_rest_port);
         r.audyssey_port = r.audyssey_port.or(d.audyssey_port);
+        r.manufacturer = r.manufacturer.take().or(d.manufacturer);
         r.model = r.model.take().or(d.model_name);
         // Prefer the HEOS friendly name (e.g. "Home Theater") over the Dirac one.
         if d.dirac_port.is_none() || r.name.is_none() {
             r.name = d.friendly_name.or(r.name.take());
         }
     }
+
+    for hit in eiscp_hits.into_iter().chain(direct_hits) {
+        let r = by_host.entry(hit.host).or_insert_with(|| Receiver::new(hit.host));
+        r.apply_hit(hit);
+    }
+
+    // Finalize brand classification + targeted control-port verification for SSDP hosts.
+    for r in by_host.values_mut() {
+        if r.brand == Brand::Unknown {
+            r.brand = if r.audyssey_port.is_some() {
+                Brand::DenonMarantz
+            } else {
+                protocols::classify_brand(r.manufacturer.as_deref(), r.model.as_deref())
+            };
+        }
+        if r.control_protocol.is_none() {
+            match r.brand {
+                Brand::DenonMarantz if r.audyssey_port.is_some() || r.dirac_port.is_some() => {
+                    r.control_protocol = Some(ControlProtocol::DenonTelnet);
+                    r.control_port = Some(protocols::DENON_TELNET_PORT);
+                }
+                Brand::Yamaha if run_lan_probes => {
+                    if let Some(hit) = protocols::probe_yamaha_yxc(r.host, protocols::YAMAHA_YXC_PORT, Duration::from_millis(800)).await {
+                        r.apply_hit(hit);
+                    }
+                }
+                Brand::Nad if run_lan_probes => {
+                    if let Some(hit) = protocols::probe_nad_bluos(r.host, protocols::NAD_BLUOS_PORT, Duration::from_millis(800)).await {
+                        r.apply_hit(hit);
+                    }
+                }
+                Brand::Arcam if run_lan_probes => {
+                    if let Some(hit) = protocols::probe_arcam_ip(r.host, protocols::ARCAM_PORT, Duration::from_millis(800)).await {
+                        r.apply_hit(hit);
+                    }
+                }
+                Brand::Anthem if run_lan_probes => {
+                    if let Some(hit) = protocols::probe_anthem_ip(r.host, protocols::ANTHEM_PORT, Duration::from_millis(800)).await {
+                        r.apply_hit(hit);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     Ok(by_host.into_values().collect())
 }
 

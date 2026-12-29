@@ -21,6 +21,7 @@ import {
 } from "../api";
 import { useDialog } from "../dialog/useDialog";
 import { useSession } from "../stores/session";
+import { useMiniDsp } from "../stores/minidsp";
 
 const props = withDefaults(
   defineProps<{ receiver?: ReceiverInfo | null; mode?: CoreelecMode; avrSpeakers?: string[] }>(),
@@ -29,6 +30,7 @@ const props = withDefaults(
 const emit = defineEmits<{ started: [SessionView] }>();
 const { alert } = useDialog();
 const session = useSession();
+const mdsp = useMiniDsp();
 
 const found = ref<CoreelecDevice[]>([]);
 const scanning = ref(false);
@@ -41,7 +43,7 @@ const kodiUser = ref("");
 const kodiPassword = ref("");
 const authRequired = ref(false);
 const probing = ref(false);
-const fallbackLayout = ref<CoreelecLayout>("5.1");
+const manualPreset = ref<string>("5.1");
 const sweepLevel = ref("-12");
 const lfeOffset = ref("-10");
 const kodiStatus = ref<{ ok: boolean; text: string } | null>(null);
@@ -57,11 +59,58 @@ const check = ref<MicCheck | null>(null);
 const busy = ref(false);
 const error = ref<string | null>(null);
 
-const layouts: { label: string; value: CoreelecLayout }[] = [
-  { label: "5.1 (FL, C, FR, SRA, SLA, SW1)", value: "5.1" },
-  { label: "7.1 (FL, C, FR, SRA, SBR, SBL, SLA, SW1)", value: "7.1" },
-  { label: "2.0 Stereo (FL, FR)", value: "2.0" },
+interface LayoutPreset {
+  id: string;
+  label: string;
+  layout: CoreelecLayout;
+  atmosSpeakers?: string[];
+}
+
+const layoutPresets: LayoutPreset[] = [
+  { id: "2.0", label: "2.0 Stereo (FL, FR)", layout: "2.0" },
+  { id: "5.1", label: "5.1 (FL, C, FR, SRA, SLA, SW1)", layout: "5.1" },
+  { id: "7.1", label: "7.1 (FL, C, FR, SRA, SBR, SBL, SLA, SW1)", layout: "7.1" },
+  {
+    id: "5.1.2",
+    label: "5.1.2 Atmos (+ TFL, TFR)",
+    layout: "5.1",
+    atmosSpeakers: ["FL", "C", "FR", "SRA", "SLA", "TFL", "TFR", "SW1"],
+  },
+  {
+    id: "5.1.4",
+    label: "5.1.4 Atmos (+ TFL, TFR, TRL, TRR)",
+    layout: "5.1",
+    atmosSpeakers: ["FL", "C", "FR", "SRA", "SLA", "TFL", "TFR", "TRL", "TRR", "SW1"],
+  },
+  {
+    id: "7.1.2",
+    label: "7.1.2 Atmos (+ TFL, TFR)",
+    layout: "7.1",
+    atmosSpeakers: ["FL", "C", "FR", "SRA", "SBR", "SBL", "SLA", "TFL", "TFR", "SW1"],
+  },
+  {
+    id: "7.1.4",
+    label: "7.1.4 Atmos (+ TFL, TFR, TRL, TRR)",
+    layout: "7.1",
+    atmosSpeakers: ["FL", "C", "FR", "SRA", "SBR", "SBL", "SLA", "TFL", "TFR", "TRL", "TRR", "SW1"],
+  },
+  {
+    id: "9.1.4",
+    label: "9.1.4 Atmos (+ FWL, FWR, TFL, TFR, TRL, TRR)",
+    layout: "7.1",
+    atmosSpeakers: ["FL", "C", "FR", "FWL", "FWR", "SRA", "SBR", "SBL", "SLA", "TFL", "TFR", "TRL", "TRR", "SW1"],
+  },
+  {
+    id: "9.1.6",
+    label: "9.1.6 Atmos (+ FWL, FWR, TFL, TFR, TML, TMR, TRL, TRR)",
+    layout: "7.1",
+    atmosSpeakers: ["FL", "C", "FR", "FWL", "FWR", "SRA", "SBR", "SBL", "SLA", "TFL", "TFR", "TML", "TMR", "TRL", "TRR", "SW1"],
+  },
 ];
+
+const selectedManualPreset = computed(
+  () => layoutPresets.find((p) => p.id === manualPreset.value) ?? layoutPresets[1],
+);
 
 const ATMOS_OBJECT_RE = /^(FWL|FWR|FHL|FHR|TFL|TFR|TML|TMR|TRL|TRR|RHL|RHR)$/;
 
@@ -83,18 +132,33 @@ const detectedSweepSpeakers = computed<string[]>(() => {
   return out;
 });
 
-const needsAtmos = computed(() => detectedSweepSpeakers.value.some((c) => ATMOS_OBJECT_RE.test(c)));
+const effectiveAtmosSpeakers = computed<string[] | null>(() => {
+  if (detectedSweepSpeakers.value.length) {
+    return detectedSweepSpeakers.value.some((c) => ATMOS_OBJECT_RE.test(c))
+      ? detectedSweepSpeakers.value
+      : null;
+  }
+  return selectedManualPreset.value.atmosSpeakers ?? null;
+});
 
 /** Automatically derive the LPCM bed layout when the AVR has no heights or wides. */
 const effectiveLayout = computed<CoreelecLayout>(() => {
   const spks = detectedSweepSpeakers.value;
-  if (!spks.length) return fallbackLayout.value;
+  if (!spks.length) return selectedManualPreset.value.layout;
   if (spks.includes("SBL") || spks.includes("SBR")) return "7.1";
   if (spks.length <= 2 && !spks.includes("C") && !spks.includes("SW1")) return "2.0";
   return "5.1";
 });
 
+const hasAutoAvrControl = computed(() => {
+  const host = props.receiver?.host?.trim();
+  if (!host) return false;
+  return !props.receiver?.brand || props.receiver.brand === "denon_marantz";
+});
+
 const isDirect = (d: DeviceInfo) => d.id.startsWith("hw:");
+const isVirtualAudio = (d: DeviceInfo) =>
+  /\b(vb-audio|cable output|virtual cable|stereo mix|loopback|blackhole)\b/i.test(d.name);
 const label = (d: DeviceInfo) => `${d.name} — ${d.id}${isDirect(d) ? " (direct)" : ""}`;
 
 function pickDevice(d: CoreelecDevice) {
@@ -132,6 +196,8 @@ onMounted(async () => {
       const preferred =
         devices.value.find((d) => /umik/i.test(d.name) && isDirect(d)) ??
         devices.value.find((d) => /umik/i.test(d.name)) ??
+        devices.value.find((d) => !isVirtualAudio(d) && isDirect(d)) ??
+        devices.value.find((d) => !isVirtualAudio(d)) ??
         devices.value[0];
       device.value = preferred?.id ?? "";
     } catch (e) {
@@ -194,6 +260,7 @@ async function pickCalibration() {
 async function start() {
   busy.value = true;
   try {
+    const receiverHost = props.receiver?.host?.trim() || null;
     const payload: CoreelecStart = {
       mode: props.mode,
       kodi_host: kodiHost.value.trim(),
@@ -203,14 +270,31 @@ async function start() {
       layout: effectiveLayout.value,
       sweep_level_dbfs: Number(sweepLevel.value),
       lfe_offset_db: Number(lfeOffset.value),
-      receiver_host: props.receiver?.host ?? null,
+      receiver_host: receiverHost,
       device: device.value,
       channel: Number(channel.value),
       exclusive: exclusive.value,
       calibration: calibration.value,
     };
-    if (needsAtmos.value) {
-      payload.atmos_speakers = detectedSweepSpeakers.value;
+    if (props.receiver?.brand && props.receiver.brand !== "unknown") {
+      payload.avr_brand = props.receiver.brand;
+    }
+    if (effectiveAtmosSpeakers.value) {
+      payload.atmos_speakers = effectiveAtmosSpeakers.value;
+    }
+    if (mdsp.units.length) {
+      payload.minidsp_units =
+        props.mode === "post_eq"
+          ? mdsp.units.map((u) => ({
+              ...u,
+              safety: {
+                ...u.safety,
+                raw_prep_mode: "mute_solo_only",
+                target_preset: null,
+                confirm_overwrite_preset: false,
+              },
+            }))
+          : mdsp.units;
     }
     await session.startCoreelec(payload);
     emit("started", session.view!);
@@ -236,7 +320,9 @@ async function start() {
         <small class="muted">
           {{
             mode === "raw"
-              ? "EQ and bass management are bypassed during sweeps and restored after."
+              ? hasAutoAvrControl
+                ? "EQ and bass management are bypassed during sweeps and restored after."
+                : "Set your AVR to Pure Direct / EQ Off and choose your speaker layout below."
               : "Measures your active calibration untouched."
           }}
         </small>
@@ -333,6 +419,12 @@ async function start() {
           <span class="muted small">AVR speakers ({{ detectedSweepSpeakers.length }})</span>
           <span class="mono small">{{ detectedSweepSpeakers.join(", ") }}</span>
         </div>
+        <label v-else class="field">
+          <span>Speaker layout</span>
+          <select v-model="manualPreset" data-testid="coreelec-layout" class="layout-select">
+            <option v-for="p in layoutPresets" :key="p.id" :value="p.id">{{ p.label }}</option>
+          </select>
+        </label>
       </div>
 
       <!-- Right: USB microphone -->
@@ -379,12 +471,6 @@ async function start() {
 
     <!-- Collapsible Advanced row -->
     <div v-if="showAdvanced" class="advanced">
-      <label v-if="!detectedSweepSpeakers.length" class="field">
-        <span>Fallback layout</span>
-        <select v-model="fallbackLayout" data-testid="coreelec-layout" class="layout-select">
-          <option v-for="l in layouts" :key="l.value" :value="l.value">{{ l.label }}</option>
-        </select>
-      </label>
       <label class="field">
         <span>Main (dBFS)</span>
         <InputText v-model="sweepLevel" type="number" min="-40" max="-3" step="1" data-testid="sweep-level" class="num" />
@@ -400,11 +486,15 @@ async function start() {
       <label class="check-lbl"><Checkbox v-model="exclusive" binary /> Direct / exclusive access</label>
     </div>
 
+    <Message v-if="mode === 'raw' && mdsp.hasUnconfirmedOverwrite" severity="warn" :closable="false">
+      Confirm the MiniDSP spare preset above before starting capture.
+    </Message>
+
     <div class="footer">
       <Button
         label="Start Capture Session →"
         data-testid="start-coreelec"
-        :disabled="busy || !device || !kodiHost.trim() || (authRequired && !kodiUser.trim() && !kodiPassword)"
+        :disabled="busy || !device || !kodiHost.trim() || (authRequired && !kodiUser.trim() && !kodiPassword) || (mode === 'raw' && mdsp.hasUnconfirmedOverwrite)"
         @click="start"
       />
     </div>
@@ -414,6 +504,7 @@ async function start() {
 <style scoped>
 .coreelec { display: grid; gap: 14px; }
 .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.head-actions { display: flex; align-items: center; gap: 4px; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
 @media (max-width: 820px) { .two-col { grid-template-columns: 1fr; } }
 .pane { display: grid; gap: 10px; align-content: start; }

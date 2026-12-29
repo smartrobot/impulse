@@ -189,6 +189,39 @@ receiver_restored: boolean | null,
 peak_dbfs: number | null, };
 export type PositionState = "ok" | "warnings" | "failed";
 export type PositionView = { position: number, state: PositionState, report: PositionReport, };
+export type MiniDspLevelAdjustment = { unit_id: string, unit_name: string, 
+/**
+ * 0-based MiniDSP output index.
+ */
+output_index: number, 
+/**
+ * Channel label (e.g. `"SW1"`, `"SW2"`, `"FL_HF"`).
+ */
+label: string, 
+/**
+ * AVR source channel feeding this output (e.g. `"SW1"`, `"FL"`).
+ */
+source_channel: string, 
+/**
+ * Measured peak (dBFS) during the level probe.
+ */
+peak_dbfs: number, 
+/**
+ * Deviation (dB) relative to the main reference speaker (positive = louder than reference).
+ */
+deviation_db: number, 
+/**
+ * Output gain (dB) applied to this output on MiniDSP hardware (spare preset) or digitally.
+ */
+applied_gain_db: number, 
+/**
+ * True when `applied_gain_db` was written directly to the MiniDSP output.
+ */
+written_to_hardware: boolean, 
+/**
+ * 1-based MiniDSP preset slot when `written_to_hardware` is true.
+ */
+preset?: number | null, };
 export type SessionView = { 
 /**
  * "audyssey", "usb", or "coreelec"; `None` when no session is active.
@@ -222,7 +255,11 @@ sub_channels: Array<number>,
 /**
  * Auto-saved session folder ID inside `sessions/` (e.g., `"session-1797800000"`).
  */
-session_id?: string | null, };
+session_id?: string | null, 
+/**
+ * Per-output MiniDSP level deviations and applied gains from the level check.
+ */
+minidsp_levels?: Array<MiniDspLevelAdjustment>, };
 export type PolarityInfo = { 
 /**
  * Confidence in the primary LF/woofer polarity call (`0.0..=1.0`).
@@ -321,7 +358,9 @@ waterfall_freqs_hz: Array<number>,
  * Time slice offsets for CSD waterfall (ms).
  */
 waterfall_times_ms: Array<number>, traces: Array<ChannelTrace>, };
-export type ReceiverInfo = { host: string, name: string | null, model: string | null, dirac_port: number | null, dirac_rest_port: number | null, audyssey_port: number | null, };
+export type Brand = "denon_marantz" | "arcam" | "yamaha" | "pioneer" | "onkyo" | "integra" | "anthem" | "nad" | "unknown";
+export type ControlProtocol = "denon_telnet" | "eiscp" | "yamaha_yxc" | "anthem_ip" | "arcam_ip" | "nad_bluos";
+export type ReceiverInfo = { host: string, name: string | null, model: string | null, manufacturer: string | null, brand: Brand, dirac_port: number | null, dirac_rest_port: number | null, audyssey_port: number | null, control_protocol: ControlProtocol | null, control_port: number | null, };
 export type AvrChannelSnapshot = { channel: string, distance_m: number | null, level_db: number | null, crossover_hz: number | null, };
 export type DiracSlotSummary = { 
 /**

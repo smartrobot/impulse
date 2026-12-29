@@ -15,6 +15,7 @@ avrcal-dirac = { path = "../dirac" }
 avrcal-discovery = { path = "../discovery" }
 avrcal-measurement = { path = "../measurement" }
 avrcal-measurement-dsp = { path = "../measurement-dsp" }
+avrcal-minidsp = { path = "../minidsp" }
 tokio = { workspace = true, features = ["signal"] }
 tokio-stream.workspace = true
 thiserror.workspace = true

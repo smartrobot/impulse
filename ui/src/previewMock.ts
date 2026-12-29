@@ -730,6 +730,19 @@ export function installPreviewMock() {
             loaded_at_unix: Math.floor(Date.now() / 1000),
           };
         }
+        case "check_impulse_update":
+          return {
+            current_version: "0.1.3",
+            latest_version: "0.1.3",
+            update_available: false,
+            release_url: null,
+            download_url: null,
+            asset_name: null,
+            release_notes: null,
+            published_at: null,
+          };
+        case "open_external_url":
+          return null;
         case "plugin:dialog|open":
           return "/sim/impulse-capture";
         case "plugin:event|listen": {

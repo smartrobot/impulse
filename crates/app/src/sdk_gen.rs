@@ -50,6 +50,7 @@ use avrcal_dsp::smoothing::SmoothingKind;
 use avrcal_dsp::trace::{AverageMode, ComplexCurve, LevelWeighting, RolloffEdges, TraceOp};
 use avrcal_dsp::window::{IrWindowConfig, WindowKind};
 use avrcal_measurement::manifest::{EqState, MeasurementRole, Mic, Receiver, Scale};
+use avrcal_sources::receiver_sweep::MiniDspLevelAdjustment;
 use avrcal_sources::{ChannelStatus, PositionReport};
 use ts_rs::TS;
 
@@ -124,10 +125,13 @@ pub fn generate_sdk_types() -> String {
     push_decl::<PositionReport>(&mut out, &cfg);
     push_decl::<PositionState>(&mut out, &cfg);
     push_decl::<PositionView>(&mut out, &cfg);
+    push_decl::<MiniDspLevelAdjustment>(&mut out, &cfg);
     push_decl::<SessionView>(&mut out, &cfg);
     push_decl::<PolarityInfo>(&mut out, &cfg);
     push_decl::<ChannelTrace>(&mut out, &cfg);
     push_decl::<ReviewData>(&mut out, &cfg);
+    push_decl::<avrcal_discovery::Brand>(&mut out, &cfg);
+    push_decl::<avrcal_discovery::ControlProtocol>(&mut out, &cfg);
     push_decl::<ReceiverInfo>(&mut out, &cfg);
     push_decl::<AvrChannelSnapshot>(&mut out, &cfg);
     push_decl::<DiracSlotSummary>(&mut out, &cfg);

@@ -4,13 +4,37 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
+export type AvrBrand =
+  | "denon_marantz"
+  | "arcam"
+  | "yamaha"
+  | "pioneer"
+  | "onkyo"
+  | "integra"
+  | "anthem"
+  | "nad"
+  | "unknown"
+  | "generic";
+
+export type ControlProtocol =
+  | "denon_telnet"
+  | "eiscp"
+  | "yamaha_yxc"
+  | "anthem_ip"
+  | "arcam_ip"
+  | "nad_bluos";
+
 export interface ReceiverInfo {
   host: string;
   name: string | null;
   model: string | null;
+  manufacturer?: string | null;
+  brand?: AvrBrand | null;
   dirac_port: number | null;
   dirac_rest_port: number | null;
   audyssey_port: number | null;
+  control_protocol?: ControlProtocol | null;
+  control_port?: number | null;
 }
 
 export interface DeviceInfo {
@@ -59,6 +83,19 @@ export interface PositionView {
   report: PositionReport;
 }
 
+export interface MiniDspLevelAdjustment {
+  unit_id: string;
+  unit_name: string;
+  output_index: number;
+  label: string;
+  source_channel: string;
+  peak_dbfs: number;
+  deviation_db: number;
+  applied_gain_db: number;
+  written_to_hardware: boolean;
+  preset?: number | null;
+}
+
 export interface SessionView {
   kind: string | null;
   receiver: string | null;
@@ -74,6 +111,8 @@ export interface SessionView {
   stimulus_gains: [number, number][];
   /** Audyssey mic: 1-based subwoofer indices supporting START_LVLM level matching. */
   sub_channels?: number[];
+  /** Per-output MiniDSP level deviations and applied gains from the level check. */
+  minidsp_levels?: MiniDspLevelAdjustment[];
 }
 
 export interface LevelPlan {
@@ -93,6 +132,7 @@ export interface LevelStep {
   receiver_restored: boolean | null;
   failed: string | null;
   capture: string;
+  minidsp_levels?: MiniDspLevelAdjustment[];
 }
 
 /** First Dirac pink-noise level-check probe volume (dB): safe & audible so it settles in one pass. */
@@ -120,6 +160,141 @@ export interface CoreelecDevice {
   http_advertised: boolean;
 }
 
+export type MiniDspRawPrepMode = "mute_solo_only" | "prepare_dedicated_preset";
+
+export interface MiniDspSafetyPolicy {
+  preserve_input_peq: boolean;
+  preserve_compressors: boolean;
+  preserve_crossovers: boolean;
+  target_preset: number | null;
+  confirm_overwrite_preset: boolean;
+  raw_prep_mode: MiniDspRawPrepMode;
+}
+
+export interface MiniDspMappedOutput {
+  output_index: number;
+  label: string;
+  source_channel: string;
+  input_index?: number | null;
+  gain_db?: number;
+  measure: boolean;
+  protected: boolean;
+}
+
+export interface MiniDspMatrixLink {
+  input_index: number;
+  output_index: number;
+  enabled: boolean;
+  gain_db: number;
+}
+
+export interface MiniDspUnitConfig {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  device_index: number;
+  output_peq_bands: number;
+  master_volume_db?: number | null;
+  safety: MiniDspSafetyPolicy;
+  input_channels: (string | null)[];
+  routing: MiniDspMatrixLink[];
+  outputs: MiniDspMappedOutput[];
+}
+
+export interface MiniDspDeviceVersion {
+  hw_id: number;
+  fw_major: number;
+  fw_minor: number;
+  dsp_version: number;
+  serial: number;
+}
+
+export interface MiniDspDeviceSummary {
+  url: string;
+  version: MiniDspDeviceVersion;
+  product_name: string;
+}
+
+export interface MiniDspMasterStatus {
+  preset?: number | null;
+  source?: string | null;
+  volume?: number | null;
+  mute?: boolean | null;
+  dirac?: boolean | null;
+}
+
+export interface MiniDspDeviceStatus {
+  master: MiniDspMasterStatus;
+  input_levels: number[];
+  output_levels: number[];
+}
+
+export interface MiniDspDeviceProfile {
+  model: string;
+  inputs: number;
+  outputs: number;
+  dsp_rate_hz: number;
+  preset_count: number;
+  output_peq_bands: number;
+  output_crossover_groups: number;
+  max_delay_ms: number;
+  total_fir_taps: number;
+  max_fir_taps_per_output: number;
+  has_dirac: boolean;
+  supports_config_readback: boolean;
+}
+
+export type MiniDspPeqFilter =
+  | { kind: "peaking"; freq_hz: number; gain_db: number; q: number }
+  | { kind: "low_shelf"; freq_hz: number; gain_db: number; q: number }
+  | { kind: "high_shelf"; freq_hz: number; gain_db: number; q: number }
+  | { kind: "low_pass"; freq_hz: number; q: number }
+  | { kind: "high_pass"; freq_hz: number; q: number }
+  | { kind: "all_pass"; freq_hz: number; q: number }
+  | { kind: "bypass" };
+
+export interface MiniDspOutputUpload {
+  output_index: number;
+  label?: string | null;
+  gain_db?: number | null;
+  delay_ms?: number | null;
+  invert?: boolean | null;
+  mute?: boolean | null;
+  peq_filters: MiniDspPeqFilter[];
+  bypass_unused_peq: boolean;
+}
+
+export interface MiniDspUploadRequest {
+  host: string;
+  port: number;
+  device_index: number;
+  safety: MiniDspSafetyPolicy;
+  outputs: MiniDspOutputUpload[];
+}
+
+export interface MiniDspUploadResult {
+  host: string;
+  port: number;
+  device_index: number;
+  product_name: string;
+  dsp_rate_hz: number;
+  preset: number;
+  outputs_written: number;
+  biquads_written: number;
+  fir_taps_written: number;
+  preserved: string[];
+}
+
+export interface ProbedMiniDspDevice {
+  host: string;
+  port: number;
+  device_index: number;
+  summary: MiniDspDeviceSummary;
+  status: MiniDspDeviceStatus;
+  profile: MiniDspDeviceProfile;
+}
+
 export interface CoreelecStart {
   mode: CoreelecMode;
   kodi_host: string;
@@ -130,12 +305,14 @@ export interface CoreelecStart {
   sweep_level_dbfs: number;
   lfe_offset_db: number;
   receiver_host: string | null;
+  avr_brand?: AvrBrand | null;
   device: string;
   channel: number;
   exclusive: boolean;
   calibration: string | null;
   atmos_clip_dir?: string | null;
   atmos_speakers?: string[] | null;
+  minidsp_units?: MiniDspUnitConfig[];
 }
 
 /** Extra formats written next to the measurement set (IR WAVs, always written). */
@@ -385,6 +562,17 @@ export interface AppUpdateInfo {
   error?: string | null;
 }
 
+export interface SelfUpdateInfo {
+  current_version: string;
+  latest_version?: string | null;
+  update_available: boolean;
+  release_url?: string | null;
+  download_url?: string | null;
+  asset_name?: string | null;
+  release_notes?: string | null;
+  published_at?: string | null;
+}
+
 export type MeasurementRole = "unknown" | "raw" | "validation" | "reference" | "custom";
 
 export interface EqState {
@@ -543,6 +731,8 @@ export const api = {
     invoke<AppEntry>("install_app_path", { path, name: name ?? null }),
   linkAppDir: (path: string, name?: string | null) =>
     invoke<AppEntry>("link_app_dir", { path, name: name ?? null }),
+  checkImpulseUpdate: () => invoke<SelfUpdateInfo>("check_impulse_update"),
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
   checkAppUpdates: () => invoke<AppUpdateInfo[]>("check_app_updates"),
   refreshApp: (id: string) => invoke<AppEntry>("refresh_app", { id }),
   removeApp: (id: string) => invoke<void>("remove_app", { id }),
@@ -561,6 +751,12 @@ export const api = {
     invoke<UploadPackagePreview>("inspect_upload_file", { path, options }),
   uploadAudyssey: (req: AudysseyUploadRequest) => invoke<UploadExecutionResult>("upload_audyssey", { req }),
   uploadDirac: (req: DiracUploadRequest) => invoke<UploadExecutionResult>("upload_dirac", { req }),
+  probeMinidsp: (host: string, port: number | null = 5380) =>
+    invoke<ProbedMiniDspDevice[]>("probe_minidsp", { host, port }),
+  minidspStatus: (host: string, port: number | null = 5380, deviceIndex = 0) =>
+    invoke<MiniDspDeviceStatus>("minidsp_status", { host, port, deviceIndex }),
+  uploadMinidsp: (req: MiniDspUploadRequest) =>
+    invoke<MiniDspUploadResult>("upload_minidsp", { req }),
 };
 
 export function onMeasureEvent(cb: (e: MeasureEvent) => void): Promise<UnlistenFn> {

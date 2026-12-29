@@ -94,7 +94,7 @@ async fn query_via_audyssey(host: IpAddr, port: u16) -> Result<Vec<String>, Stri
 }
 
 async fn query_via_dirac(host: IpAddr, port: u16) -> Result<Vec<String>, String> {
-    let addr = format!("http://{host}:{port}");
+    let addr = format!("{host}:{port}");
     tokio::time::timeout(Duration::from_secs(2), async move {
         let mut client = DiracClient::connect(&addr).await.map_err(|e| e.to_string())?;
         let info = client.get_device_info(Void {}).await.map_err(|e| e.to_string())?;

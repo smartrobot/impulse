@@ -5,7 +5,7 @@ use crate::app_bridge::{self, ScopedFiles};
 use crate::apps::{AppManager, AppPermission, InstalledApp};
 use crate::controller::{Controller, CoreelecStart, SessionView, UsbStart};
 use crate::dsp_api::{ActiveMeasurementMeta, DspRuntime};
-use crate::forge::AppUpdateInfo;
+use crate::forge::{AppUpdateInfo, SelfUpdateInfo, check_self_update};
 use crate::library::{
     CalibrationLibrary, LibraryCalibrationEntry, LibraryMeasurementEntry, MeasurementLibrary, MeasurementMetaPatch,
 };
@@ -37,9 +37,13 @@ pub struct ReceiverInfo {
     pub host: String,
     pub name: Option<String>,
     pub model: Option<String>,
+    pub manufacturer: Option<String>,
+    pub brand: avrcal_discovery::Brand,
     pub dirac_port: Option<u16>,
     pub dirac_rest_port: Option<u16>,
     pub audyssey_port: Option<u16>,
+    pub control_protocol: Option<avrcal_discovery::ControlProtocol>,
+    pub control_port: Option<u16>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -75,9 +79,13 @@ pub async fn discover_impl(host: Option<String>) -> Result<Vec<ReceiverInfo>, St
             host: r.host.to_string(),
             name: r.name,
             model: r.model,
+            manufacturer: r.manufacturer,
+            brand: r.brand,
             dirac_port: r.dirac_port,
             dirac_rest_port: r.dirac_rest_port,
             audyssey_port: r.audyssey_port,
+            control_protocol: r.control_protocol,
+            control_port: r.control_port,
         })
         .collect())
 }
@@ -475,6 +483,40 @@ pub async fn link_app_dir(
 }
 
 #[tauri::command]
+pub async fn check_impulse_update() -> Result<SelfUpdateInfo, String> {
+    check_self_update().await
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(url.trim()).map_err(|e| format!("invalid URL: {e}"))?;
+    if !matches!(parsed.scheme(), "https" | "http") {
+        return Err("only http:// and https:// URLs can be opened".into());
+    }
+    let clean = parsed.as_str();
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(clean);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(clean);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", clean]);
+        c
+    };
+    cmd.spawn().map_err(|e| format!("failed to open browser: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn check_app_updates(apps: State<'_, AppManager>) -> Result<Vec<AppUpdateInfo>, String> {
     Ok(apps.check_updates().await)
 }
@@ -601,6 +643,26 @@ pub async fn upload_dirac(app: AppHandle, req: DiracUploadRequest) -> Result<Upl
         let _ = app.emit(UPLOAD_EVENT, &e);
     })
     .await
+}
+
+#[tauri::command]
+pub async fn probe_minidsp(host: String, port: Option<u16>) -> Result<Vec<avrcal_minidsp::ProbedDevice>, String> {
+    crate::minidsp::probe_host(&host, port).await
+}
+
+#[tauri::command]
+pub async fn minidsp_status(
+    host: String,
+    port: Option<u16>,
+    device_index: usize,
+) -> Result<avrcal_minidsp::DeviceStatus, String> {
+    let client = avrcal_minidsp::MiniDspClient::new(host.trim(), port.unwrap_or(avrcal_minidsp::DEFAULT_PORT));
+    client.status(device_index).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn upload_minidsp(req: crate::minidsp::MiniDspUploadRequest) -> Result<crate::minidsp::MiniDspUploadResult, String> {
+    crate::minidsp::execute_minidsp_upload(req).await
 }
 
 #[cfg(test)]

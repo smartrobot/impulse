@@ -25,6 +25,7 @@ avrcal-dirac-filters = { path = "../dirac-filters" }
 avrcal-discovery = { path = "../discovery" }
 avrcal-dsp = { path = "../dsp" }
 avrcal-measurement = { path = "../measurement" }
+avrcal-minidsp = { path = "../minidsp" }
 avrcal-sources = { path = "../sources" }
 base64 = "0.22"
 realfft = "3.5.1"

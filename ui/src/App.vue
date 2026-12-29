@@ -8,11 +8,12 @@ import TabPanel from "primevue/tabpanel";
 import Dialog from "./dialog/Dialog.vue";
 import ImpulseLogo from "./components/ImpulseLogo.vue";
 import SplashScreen from "./components/SplashScreen.vue";
+import UpdateModal from "./components/UpdateModal.vue";
 import MeasureTab from "./measure/MeasureTab.vue";
 import LibraryTab from "./library/LibraryTab.vue";
 import UploadTab from "./upload/UploadTab.vue";
 import AppsTab from "./apps/AppsTab.vue";
-import { api, onUploadStaged, type AppEntry } from "./api";
+import { api, onUploadStaged, type AppEntry, type SelfUpdateInfo } from "./api";
 import { attachAppBridge, notifyMeasurementLoaded } from "./apps/bridge";
 import { useApps } from "./stores/apps";
 import { simState } from "./previewMock";
@@ -35,6 +36,64 @@ const standaloneFrame = ref<HTMLIFrameElement | null>(null);
 let detachStandaloneBridge: (() => void) | null = null;
 let unlistenUploadStaged: UnlistenFn | null = null;
 
+const SKIP_VERSION_KEY = "impulse.skippedUpdateVersion";
+const updateInfo = ref<SelfUpdateInfo | null>(null);
+const updateModalOpen = ref(false);
+const checkingSelfUpdate = ref(false);
+const upToDateNotice = ref(false);
+let upToDateTimer: ReturnType<typeof setTimeout> | null = null;
+
+function readSkippedVersion(): string | null {
+  try {
+    return localStorage.getItem(SKIP_VERSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+async function checkForAppUpdate(manual = false) {
+  if (checkingSelfUpdate.value) return;
+  checkingSelfUpdate.value = true;
+  upToDateNotice.value = false;
+  try {
+    const info = await api.checkImpulseUpdate();
+    updateInfo.value = info;
+    if (info.update_available) {
+      const skipped = readSkippedVersion();
+      if (manual || !info.latest_version || info.latest_version !== skipped) {
+        updateModalOpen.value = true;
+      }
+    } else if (manual) {
+      upToDateNotice.value = true;
+      if (upToDateTimer) clearTimeout(upToDateTimer);
+      upToDateTimer = setTimeout(() => {
+        upToDateNotice.value = false;
+      }, 3000);
+    }
+  } catch {
+    // Offline or rate-limited: stay quiet on background check.
+  } finally {
+    checkingSelfUpdate.value = false;
+  }
+}
+
+function handleVersionPillClick() {
+  if (updateInfo.value?.update_available) {
+    updateModalOpen.value = true;
+    return;
+  }
+  void checkForAppUpdate(true);
+}
+
+function handleSkipVersion(version: string) {
+  try {
+    localStorage.setItem(SKIP_VERSION_KEY, version);
+  } catch {
+    // Ignore storage errors
+  }
+  updateModalOpen.value = false;
+}
+
 onMounted(async () => {
   if (runAppId) {
     detachStandaloneBridge = attachAppBridge(
@@ -48,6 +107,7 @@ onMounted(async () => {
   unlistenUploadStaged = await onUploadStaged((preview) => {
     appsStore.stageUploadForReview(preview);
   });
+  void checkForAppUpdate(false);
 });
 
 async function onStandaloneFrameLoad() {
@@ -72,6 +132,7 @@ onBeforeUnmount(() => {
   detachStandaloneBridge = null;
   unlistenUploadStaged?.();
   unlistenUploadStaged = null;
+  if (upToDateTimer) clearTimeout(upToDateTimer);
 });
 </script>
 
@@ -99,21 +160,39 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="simState.enabled" class="sim-bar" data-testid="sim-bar">
-        <span class="sim-pill">SIMULATOR</span>
-        <label class="sim-ctl">
-          <input v-model="simState.fastMode" type="checkbox" />
-          Fast sweeps
-        </label>
-        <label class="sim-ctl">
-          Fault:
-          <select v-model="simState.fault" class="sim-select">
-            <option value="none">None (clean)</option>
-            <option value="clip">Mic clip warning</option>
-            <option value="kodi_unreachable">Kodi unreachable</option>
-            <option value="restore_warn">AVR restore warning</option>
-          </select>
-        </label>
+      <div class="brand-right">
+        <div v-if="simState.enabled" class="sim-bar" data-testid="sim-bar">
+          <span class="sim-pill">SIMULATOR</span>
+          <label class="sim-ctl">
+            <input v-model="simState.fastMode" type="checkbox" />
+            Fast sweeps
+          </label>
+          <label class="sim-ctl">
+            Fault:
+            <select v-model="simState.fault" class="sim-select">
+              <option value="none">None (clean)</option>
+              <option value="clip">Mic clip warning</option>
+              <option value="kodi_unreachable">Kodi unreachable</option>
+              <option value="restore_warn">AVR restore warning</option>
+            </select>
+          </label>
+        </div>
+
+        <button
+          type="button"
+          class="version-pill mono"
+          :class="{ 'has-update': updateInfo?.update_available }"
+          data-testid="version-pill"
+          :disabled="checkingSelfUpdate"
+          :title="updateInfo?.update_available ? 'Click to download update' : 'Click to check for updates'"
+          @click="handleVersionPillClick"
+        >
+          <template v-if="checkingSelfUpdate">Checking…</template>
+          <template v-else-if="updateInfo?.update_available">Update v{{ updateInfo.latest_version }}</template>
+          <template v-else-if="upToDateNotice">Up to date</template>
+          <template v-else-if="updateInfo?.current_version">v{{ updateInfo.current_version }}</template>
+          <template v-else>Check updates</template>
+        </button>
       </div>
     </header>
 
@@ -129,6 +208,12 @@ onBeforeUnmount(() => {
       </TabPanels>
     </Tabs>
     <Dialog />
+    <UpdateModal
+      :visible="updateModalOpen"
+      :info="updateInfo"
+      @close="updateModalOpen = false"
+      @skip="handleSkipVersion"
+    />
   </div>
 </template>
 
@@ -165,6 +250,32 @@ onBeforeUnmount(() => {
 .subtitle {
   font-size: 0.78rem;
   color: var(--imp-muted);
+}
+.brand-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.version-pill {
+  font-size: 0.74rem;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--imp-border);
+  background: var(--imp-surface-2);
+  color: var(--imp-muted);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+.version-pill:hover {
+  border-color: var(--imp-border-hi);
+  color: var(--imp-text);
+}
+.version-pill.has-update {
+  border-color: rgba(242, 169, 44, 0.6);
+  background: rgba(242, 169, 44, 0.14);
+  color: var(--imp-gold-hi);
+  font-weight: 600;
 }
 .sim-bar {
   display: flex;

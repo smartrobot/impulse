@@ -85,8 +85,13 @@ const prevPoint = computed(() => {
 
 const activeSpeaker = computed(() => {
   if (!props.measuring || !props.activeChannel) return null;
-  const norm = props.activeChannel.replace(/ repeat$/i, "").trim();
-  return speakers.value.find((s) => s.id === norm) ?? null;
+  const norm = props.activeChannel
+    .replace(/^Custom:/i, "")
+    .replace(/ repeat$/i, "")
+    .trim()
+    .toUpperCase();
+  if (!norm) return null;
+  return speakers.value.find((s) => s.id.toUpperCase() === norm) ?? null;
 });
 
 // Compute curved movement arrow from previous position to active target.

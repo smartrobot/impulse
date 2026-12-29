@@ -179,6 +179,19 @@ pub fn channel_timing(
     speakers: &[Speaker],
     cfg: &TimingConfig,
 ) -> Result<ChannelTiming> {
+    channel_timing_with_repeat(deconvolution, trigger_frame_corrected, sweep, speakers, cfg, true)
+}
+
+/// Same as [`channel_timing`], controlling whether a trailing repeat of slot 0
+/// is present after `speakers`.
+pub fn channel_timing_with_repeat(
+    deconvolution: &Deconvolution,
+    trigger_frame_corrected: f64,
+    sweep: &SweepInfo,
+    speakers: &[Speaker],
+    cfg: &TimingConfig,
+    include_repeat: bool,
+) -> Result<ChannelTiming> {
     if speakers.is_empty() {
         return Err(AnalysisError::InvalidInput("no speakers configured".into()));
     }
@@ -186,7 +199,11 @@ pub fn channel_timing(
     let response = &deconvolution.response;
     let duration = sweep.duration_seconds();
     let stride = sweep.slot_stride_seconds();
-    let names = slot_names(speakers);
+    let names = if include_repeat {
+        slot_names(speakers)
+    } else {
+        speakers.iter().map(|s| s.name.clone()).collect()
+    };
     let radius = cfg.peak_radius_seconds * rate;
     let last_center = trigger_frame_corrected + duration * rate + (names.len() - 1) as f64 * stride * rate;
     if last_center + radius >= response.len() as f64 {

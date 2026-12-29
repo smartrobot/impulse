@@ -730,3 +730,32 @@ fn level_probe_wav_plays_only_center_or_left_plus_subwoofer() {
     assert_eq!(p71.speakers, vec!["Center", "Subwoofer 1"]);
     assert_eq!(idx71, vec![1, 7]);
 }
+
+#[test]
+fn raw_coreelec_sweep_allows_manual_avr_without_receiver_ip() {
+    use avrcal_capture::CaptureConfig;
+    use avrcal_sources::avr_control::AvrBrand;
+    use avrcal_sources::coreelec_sweep::{CoreelecMode, CoreelecSweep, CoreelecSweepConfig};
+    use std::path::PathBuf;
+
+    let sweep = CoreelecSweep::new(CoreelecSweepConfig {
+        mode: CoreelecMode::Raw,
+        kodi: KodiConfig { host: "192.168.1.50".into(), port: 8080, username: None, password: None },
+        layout: Layout::Surround71,
+        sweep_level_dbfs: -12.0,
+        lfe_offset_db: -10.0,
+        receiver_host: None,
+        avr_brand: AvrBrand::Yamaha,
+        capture: CaptureConfig { device: "hw:0".into(), rate: 48_000, channel: 1, exclusive: true },
+        calibration: None,
+        cal_taps: 8192,
+        work_dir: PathBuf::from("/tmp/avrcal-manual-raw-test"),
+        atmos_clip_dir: None,
+        atmos_speakers: None,
+        minidsp_units: Vec::new(),
+    })
+    .expect("raw CoreELEC measurement should work in manual AVR mode without a receiver IP");
+
+    assert!(!sweep.has_receiver(), "manual Yamaha mode should not require auto volume control");
+    assert_eq!(sweep.avr_backend().brand(), AvrBrand::Yamaha);
+}
